@@ -144,9 +144,11 @@ def list_image_builds() -> list[dict[str, Any]]:
 
 
 @router.get("/api/runtime-image-builds/latest")
-def get_latest_build_status(rc: str = "") -> dict[str, Any]:
-    """Poll latest build status for a given runtime class name."""
-    if rc:
+def get_latest_build_status(rc: str = "", id: str = "") -> dict[str, Any]:
+    """Status of one build (`id`), or of the latest build for a runtime class (`rc`) — polled by the wizards."""
+    if id:
+        row = store.one("SELECT id, image, status, error, updated_at FROM runtime_image_builds WHERE id = ?", (id,))
+    elif rc:
         row = store.one(
             "SELECT id, status, error, updated_at FROM runtime_image_builds WHERE runtime_class = ? ORDER BY created_at DESC LIMIT 1",
             (rc,),
@@ -166,16 +168,18 @@ async def delete_image_build(build_id: str, request: Request):
     row = store.one("SELECT * FROM runtime_image_builds WHERE id = ?", (build_id,))
     if not row:
         raise HTTPException(status_code=404, detail="Nie znaleziono buildu")
-    # Try to remove Docker image
     image = row["image"]
-    try:
-        import docker as docker_sdk
-        client = docker_sdk.from_env()
-        client.images.remove(image, force=True)
-    except Exception:
-        pass  # Image may not exist locally or Docker unavailable — still remove from DB
-    store.execute("DELETE FROM runtime_image_builds WHERE id = ?", (build_id,))
-    store.execute("DELETE FROM runtime_classes WHERE runtime_image = ?", (image,))
+    if row["status"] in ("pending", "running", "deleting") or image in _PLATFORM_BY_IMAGE:
+        raise HTTPException(status_code=409, detail="Tego obrazu nie można teraz usunąć")
+    last_build = not store.one("SELECT id FROM runtime_image_builds WHERE image = ? AND id != ?", (image, build_id))
+    if last_build:
+        used_by = store.rows("SELECT name FROM runtimes WHERE image = ? AND status != 'deleted'", (image,))
+        if used_by:
+            names = ", ".join(r["name"] for r in used_by)
+            raise HTTPException(status_code=409, detail=f"Obrazu używają serwery: {names}")
+        store.execute("DELETE FROM runtime_classes WHERE runtime_image = ?", (image,))
+    # The control plane has no docker.sock — the operator removes the image and then this row.
+    store.execute("UPDATE runtime_image_builds SET status = 'deleting', updated_at = ? WHERE id = ?", (store.now_iso(), build_id))
     store.audit(user["username"], "delete_image_build", "runtime_image_build", build_id, {"image": image})
     return JSONResponse({"ok": True})
 
@@ -198,61 +202,68 @@ async def preview_runtime_image(request: Request) -> JSONResponse:
     })
 
 
-@router.post("/api/runtime-images/build")
-async def build_runtime_image(request: Request):
-    try:
-        spec = _parse_build_form(await request.form())
-        image, runtime_class = spec["image"], spec["runtime_class"]
-        build_id = enqueue_runtime_image_build(
-            image, spec["base_image"], spec["system_packages"], spec["pip_packages"], spec["extra_dockerfile"], runtime_class
-        )
-        now = store.now_iso()
+def _register_runtime_class(spec: dict[str, Any], build_id: str, actor: str) -> None:
+    """Runtime class (and missing execution adapters) for the new image, so it can be deployed right after the build."""
+    image, runtime_class = spec["image"], spec["runtime_class"]
+    now = store.now_iso()
+    store.execute(
+        sql.UPSERT_RUNTIME_CLASS,
+        (
+            runtime_class,
+            f"Custom runtime image built by Agentis: {image}",
+            image,
+            json.dumps(spec["allowed_execution_types"]),
+            1,
+            spec["risk_level"],
+            spec["security_profile"],
+            now,
+            now,
+        ),
+    )
+    for execution_type in spec["allowed_execution_types"]:
+        contract = adapter_contracts().get(execution_type, {"name": execution_type, "config_schema": {}})
         store.execute(
-            sql.UPSERT_RUNTIME_CLASS,
+            """
+            INSERT INTO execution_adapters(name, description, adapter_type, runtime_image, config_schema_json,
+                                           adapter_contract_json, enabled, implemented, risk_level, mode, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(name) DO NOTHING
+            """,
             (
-                runtime_class,
-                f"Custom runtime image built by MCP Platform: {image}",
+                execution_type,
+                f"{execution_type} execution adapter for custom runtime image {image}",
+                execution_type,
                 image,
-                json.dumps(spec["allowed_execution_types"]),
+                json.dumps(contract.get("config_schema") or {}),
+                json.dumps(contract),
+                1,
                 1,
                 spec["risk_level"],
-                spec["security_profile"],
+                "read-only",
                 now,
                 now,
             ),
         )
-        for execution_type in spec["allowed_execution_types"]:
-            contract = adapter_contracts().get(execution_type, {"name": execution_type, "config_schema": {}})
-            store.execute(
-                """
-                INSERT INTO execution_adapters(name, description, adapter_type, runtime_image, config_schema_json,
-                                               adapter_contract_json, enabled, implemented, risk_level, mode, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(name) DO UPDATE SET
-                  runtime_image = excluded.runtime_image,
-                  adapter_contract_json = excluded.adapter_contract_json,
-                  enabled = excluded.enabled,
-                  implemented = excluded.implemented,
-                  risk_level = excluded.risk_level,
-                  updated_at = excluded.updated_at
-                """,
-                (
-                    execution_type,
-                    f"{execution_type} execution adapter for custom runtime image {image}",
-                    execution_type,
-                    image,
-                    json.dumps(contract.get("config_schema") or {}),
-                    json.dumps(contract),
-                    1,
-                    1,
-                    spec["risk_level"],
-                    "read-only",
-                    now,
-                    now,
-                ),
-            )
-        store.audit("admin", "upsert_runtime_class_from_image_build", "runtime_class", runtime_class, {"image": image, "build": build_id})
+    store.audit(actor, "upsert_runtime_class_from_image_build", "runtime_class", runtime_class, {"image": image, "build": build_id})
+
+
+@router.post("/api/runtime-images/build")
+async def build_runtime_image(request: Request):
+    """Queue a build. Browsers posting the form get a redirect; the wizards ask for JSON (Accept: application/json)."""
+    wants_json = "application/json" in request.headers.get("accept", "")
+    actor = (current_user.get() or {}).get("username", "admin")
+    try:
+        spec = _parse_build_form(await request.form())
+        build_id = enqueue_runtime_image_build(
+            spec["image"], spec["base_image"], spec["system_packages"], spec["pip_packages"],
+            spec["extra_dockerfile"], spec["runtime_class"],
+        )
+        _register_runtime_class(spec, build_id, actor)
     except HTTPException as exc:
+        if wants_json:
+            return JSONResponse({"ok": False, "detail": str(exc.detail)}, status_code=exc.status_code)
         return RedirectResponse(f"/runtime-images?error={quote(str(exc.detail))}", status_code=303)
-    ok = f"Budowanie obrazu {image} zlecone — status zobaczysz na liście poniżej."
+    if wants_json:
+        return JSONResponse({"ok": True, "build_id": build_id, "image": spec["image"], "runtime_class": spec["runtime_class"]})
+    ok = f"Budowanie obrazu {spec['image']} zlecone — status zobaczysz na liście poniżej."
     return RedirectResponse(f"/runtime-images?ok={quote(ok)}#builds", status_code=303)

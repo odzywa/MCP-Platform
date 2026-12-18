@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 PERIOD = 30  # seconds a code is valid
 DIGITS = 6
-ISSUER = "MCP Platform"
+ISSUER = "Agentis"
 
 
 def generate_secret() -> str:

@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from .auth import access_denied_html, api_token_user, current_user, get_session
-from .config import _ADMIN_ONLY, _PUBLIC, AUTH_COOKIE
+from .config import _ADMIN_ONLY, _AGENT_ALLOWED, _PUBLIC, AUTH_COOKIE
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
@@ -37,6 +37,10 @@ class AuthMiddleware(BaseHTTPMiddleware):
         current_user.set(user)
         role = user["role"]
         method = request.method
+
+        # agent (AgentPlatform): wyłącznie odczyt katalogu i danych połączenia
+        if role == "agent" and not (method in ("GET", "HEAD") and _AGENT_ALLOWED.match(path)):
+            return JSONResponse({"detail": "Rola agent ma dostęp tylko do odczytu katalogu MCP"}, status_code=403)
 
         # read_only: block all POST/PUT/DELETE except change-password and logout
         if role == "read_only" and method not in ("GET", "HEAD"):

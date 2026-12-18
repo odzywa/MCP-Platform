@@ -78,7 +78,7 @@ def legacy_all() -> str:
 def platform_docs():
     """Returns instructions for AI models on how to create MCP servers."""
     return {
-        "instruction": "You are creating MCP servers on MCP Platform. To create a server, call the create_mcp_server tool with a package JSON. Follow this structure exactly.",
+        "instruction": "You are creating MCP servers on Agentis. To create a server, call the create_mcp_server tool with a package JSON. Follow this structure exactly.",
         "package_structure": {
             "id": "unique-kebab-case-id",
             "name": "Human Readable Name",
@@ -88,7 +88,7 @@ def platform_docs():
             "source": "auto-api",
             "runtime_class": {
                 "name": "shell-readonly (for CLI tools) or http-gateway (for REST APIs)",
-                "runtime_image": "mcp-runtime-shell:latest (for shell) or mcp-runtime-http-gateway:latest (for http)",
+                "runtime_image": "agentis-runtime-shell:latest (for shell) or agentis-runtime-http-gateway:latest (for http)",
                 "allowed_execution_types": ["shell"],
                 "security_profile": "restricted"
             },

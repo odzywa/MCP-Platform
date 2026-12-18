@@ -31,12 +31,12 @@ def verify_password(pw: str, stored: str) -> bool:
         return False
 
 
-def create_session(user_id: int, username: str, role: str) -> str:
+def create_session(user_id: int, username: str, role: str, id_token: str = "") -> str:
     token = secrets.token_urlsafe(32)
     expires = (datetime.now(timezone.utc) + timedelta(hours=SESSION_TTL_H)).isoformat()
     store.execute(
-        "INSERT INTO sessions(token,user_id,username,role,expires_at,created_at) VALUES(?,?,?,?,?,?)",
-        (token, user_id, username, role, expires, store.now_iso()),
+        "INSERT INTO sessions(token,user_id,username,role,expires_at,created_at,id_token) VALUES(?,?,?,?,?,?,?)",
+        (token, user_id, username, role, expires, store.now_iso(), id_token),
     )
     return token
 
@@ -74,14 +74,16 @@ def access_denied_html(user: dict, msg: str) -> str:
 
 
 # Token serwisowy: pozwala runtime'om i skryptom wołać /api/ bez cookie.
-# Ustawiany przez MCP_PLATFORM_API_TOKEN; pusty = mechanizm wyłączony.
-_API_TOKEN = os.getenv("MCP_PLATFORM_API_TOKEN", "").strip()
-_API_TOKEN_ROLE = os.getenv("MCP_PLATFORM_API_ROLE", "read_write").strip() or "read_write"
+# Ustawiany przez AGENTIS_API_TOKEN; pusty = mechanizm wyłączony.
+_API_TOKEN = os.getenv("AGENTIS_API_TOKEN", "").strip()
+_API_TOKEN_ROLE = os.getenv("AGENTIS_API_ROLE", "read_write").strip() or "read_write"
+# Token AgentPlatform: rola `agent` — tylko odczyt runtime'ów i danych połączenia (patrz routers/agent_platform.py).
+_AGENT_TOKEN = os.getenv("AGENTIS_AGENT_TOKEN", "").strip()
 
 
 def api_token_user(request: Request) -> dict[str, Any] | None:
     """Uwierzytelnienie nagłówkiem X-API-Key — tylko dla ścieżek /api/."""
-    if not _API_TOKEN or not request.url.path.startswith("/api/"):
+    if not (_API_TOKEN or _AGENT_TOKEN) or not request.url.path.startswith("/api/"):
         return None
     presented = request.headers.get(API_TOKEN_HEADER, "")
     if not presented:
@@ -92,6 +94,8 @@ def api_token_user(request: Request) -> dict[str, Any] | None:
     # i na bajcie >127 rzuciłoby TypeError z middleware → 500 zamiast 401.
     if not presented or not presented.isascii():
         return None
-    if not secrets.compare_digest(presented, _API_TOKEN):
+    if _AGENT_TOKEN and secrets.compare_digest(presented, _AGENT_TOKEN):
+        return {"id": 0, "username": "agent-platform", "role": "agent"}
+    if not _API_TOKEN or not secrets.compare_digest(presented, _API_TOKEN):
         return None
     return {"id": 0, "username": "api-token", "role": _API_TOKEN_ROLE}

@@ -1,6 +1,6 @@
 from typing import Any
 
-from mcp_platform_core.models import RuntimeDeploymentSpec
+from agentis_core.models import RuntimeDeploymentSpec
 
 
 def default_runtime_security_context() -> dict[str, Any]:

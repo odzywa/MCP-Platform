@@ -1,14 +1,14 @@
 <!doctype html>
 {% from "partials/icons.html" import icon %}
 <html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block page_title %}{{ shell.page_title }}{% endblock %} — MCP Platform</title>{{ _FAVICON_TAG }}<link rel="stylesheet" href="/static/css/base.css"></head><body>
+<title>{% block page_title %}{{ shell.page_title }}{% endblock %} — Agentis</title>{{ _FAVICON_TAG }}<link rel="stylesheet" href="{{ static_url('css/base.css') }}"></head><body>
 <div class="layout">
   <aside class="sidebar">
     <a class="brand" href="/">
-      <span class="brand-logo">{{ icon("logo", 20) }}</span>
-      <span>
-        <span class="brand-title" style="display:block">MCP Platform</span>
-        <span class="brand-subtitle" style="display:block" data-i18n="brand_sub">Platforma MCP serverów</span>
+      <img src="{{ static_url('img/mark.svg') }}" alt="" width="28" height="28">
+      <span style="display:flex;flex-direction:column;line-height:1.1">
+        <span class="brand-title">Agentis</span>
+        <span class="brand-subtitle" data-i18n="brand_sub">Agent & MCP Platform</span>
       </span>
     </a>
     <nav class="tabs">
@@ -18,7 +18,7 @@
       {% endfor %}
       {% endfor %}
     </nav>
-    <div class="sidebar-footer">MCP Platform · control plane</div>
+    <div class="sidebar-footer">Agentis · control plane</div>
   </aside>
   <div class="content">
     <header class="topbar">
@@ -47,5 +47,5 @@
     <main>{% block content %}{% endblock %}</main>
   </div>
 </div>
-<script src="/static/js/i18n.js"></script>
+<script src="{{ static_url('js/i18n.js') }}"></script>
 </body></html>

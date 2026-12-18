@@ -4,12 +4,13 @@
       {% if error %}<div class="alert">{{ error }}</div>{% endif %}
       <div style="background:var(--surface-1);border:1px solid var(--border-strong);border-radius:10px;padding:14px 18px;margin-bottom:4px;font-size:13px;color:var(--info)">
         ℹ️ <b>To NIE jest miejsce do tworzenia tools</b> dla serwera MCP.
-        Tutaj widoczne są globalne silniki platformy (http_request, shell…).
+        Typ wykonywania to <b>sposób, w jaki serwer wywołuje narzędzie</b> (http_request, shell, ssh…) — globalny katalog mechanizmów.
+        Które z nich wolno użyć w danym serwerze, decyduje jego <a href="/runtime-classes">Typ środowiska</a>.
         Żeby dodać tool — użyj <a href="/tool-packages/generate">Package Generator</a> lub <a href="/quick-start">Szybkiego startu</a>.
       </div>
 
       <section>
-        <h2>Działające silniki</h2>
+        <h2>Działające typy wykonywania</h2>
         <div style="display:grid;gap:10px">{% for item in active %}{% set disp = adapter_contract(item['name']).get('display_name') or item['name'] %}{% set icon = adapter_icons.get(item['name'], '⚙️') %}
             <div style="background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:16px 18px">
               <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
@@ -29,7 +30,7 @@
                   </button>
                   {{ adapter_toggle(item) }}
                   <form method="post" action="/api/adapters/{{ item['name'] }}/delete"
-                        onsubmit="return confirm('Usunąć silnik {{ item['name'] }}? Może to uszkodzić runtimey które go używają.')">
+                        onsubmit="return confirm('Usunąć typ wykonywania {{ item['name'] }}? Może to uszkodzić runtimey które go używają.')">
                     <button class="delete" style="padding:6px 12px;font-size:12px">🗑️</button>
                   </form>
                 </div>
@@ -69,10 +70,10 @@
                   </div>
                 </form>
               </div>
-            </div>{% else %}<p class="muted">Brak aktywnych silników.</p>{% endfor %}</div>
+            </div>{% else %}<p class="muted">Brak aktywnych typów wykonywania.</p>{% endfor %}</div>
       </section>
 
-      {% if planned %}<section><h2>Planowane silniki</h2><div style="display:grid;gap:8px">{% for item in planned %}{% set disp = adapter_contract(item['name']).get('display_name') or item['name'] %}{% set icon = adapter_icons.get(item['name'], '⚙️') %}
+      {% if planned %}<section><h2>Planowane typy wykonywania</h2><div style="display:grid;gap:8px">{% for item in planned %}{% set disp = adapter_contract(item['name']).get('display_name') or item['name'] %}{% set icon = adapter_icons.get(item['name'], '⚙️') %}
             <div style="background:var(--surface-1);border:1px solid var(--border);border-radius:10px;padding:14px 18px">
               <div style="display:flex;gap:12px;align-items:center">
                 <span style="font-size:24px;opacity:.5">{{ icon }}</span>
@@ -93,7 +94,7 @@
                     <button style="background:var(--success-bg);border:1px solid var(--success-border);color:var(--success);padding:5px 10px;border-radius:6px;font-size:11px;cursor:pointer">✅ Aktywuj</button>
                   </form>
                   <form method="post" action="/api/adapters/{{ item['name'] }}/delete"
-                        onsubmit="return confirm('Usunąć silnik {{ item['name'] }}?')">
+                        onsubmit="return confirm('Usunąć typ wykonywania {{ item['name'] }}?')">
                     <button class="delete" style="padding:5px 10px;font-size:11px">🗑️</button>
                   </form>
                 </div>
@@ -142,9 +143,9 @@ function toggleAdapterEdit(name) {
 </script>
 
       <section>
-        <h2>➕ Dodaj nowy silnik</h2>
+        <h2>➕ Dodaj nowy typ wykonywania</h2>
         <div style="background:var(--surface-1);border:1px solid var(--border-strong);border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:var(--muted)">
-          💡 <b style="color:var(--text-strong)">Kiedy dodawać nowy silnik?</b> Gdy masz własny obraz Docker który implementuje protokół MCP lub chcesz zarejestrować nowy typ adaptera do użycia w pączkach. Zaznacz <b>Zaimplementowany</b> jeśli obraz już działa — wtedy silnik pojawi się w sekcji "Działające".
+          💡 <b style="color:var(--text-strong)">Kiedy dodawać nowy typ wykonywania?</b> Gdy masz własny obraz Docker który implementuje protokół MCP lub chcesz zarejestrować nowy typ adaptera do użycia w pączkach. Zaznacz <b>Zaimplementowany</b> jeśli obraz już działa — wtedy typ wykonywania pojawi się w sekcji "Działające".
         </div>
         <div style="background:var(--panel-2);border:1px solid var(--line);border-radius:10px;padding:20px 22px">
           <form method="post" action="/api/adapters">
@@ -177,11 +178,11 @@ function toggleAdapterEdit(name) {
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px">
               <div>
                 <label style="font-size:12px;font-weight:700;color:var(--text-soft);display:block;margin-bottom:4px">Opis</label>
-                <input name="description" placeholder="Opis działania silnika" style="width:100%;box-sizing:border-box;padding:9px 11px;background:var(--surface-1);border:1px solid var(--border-strong);border-radius:6px;color:var(--text);font-size:13px">
+                <input name="description" placeholder="Opis działania typu wykonywania" style="width:100%;box-sizing:border-box;padding:9px 11px;background:var(--surface-1);border:1px solid var(--border-strong);border-radius:6px;color:var(--text);font-size:13px">
               </div>
               <div>
                 <label style="font-size:12px;font-weight:700;color:var(--text-soft);display:block;margin-bottom:4px">Obraz Docker</label>
-                <input name="runtime_image" placeholder="mcp-runtime-shell:latest" style="width:100%;box-sizing:border-box;padding:9px 11px;background:var(--surface-1);border:1px solid var(--border-strong);border-radius:6px;color:var(--text);font-size:13px;font-family:monospace">
+                <input name="runtime_image" placeholder="agentis-runtime-shell:latest" style="width:100%;box-sizing:border-box;padding:9px 11px;background:var(--surface-1);border:1px solid var(--border-strong);border-radius:6px;color:var(--text);font-size:13px;font-family:monospace">
               </div>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px">
@@ -198,12 +199,12 @@ function toggleAdapterEdit(name) {
                   <input type="checkbox" name="implemented" value="1" style="width:16px;height:16px">
                   <div>
                     <div style="font-weight:700;font-size:13px;color:var(--text-strong)">✅ Zaimplementowany</div>
-                    <div style="font-size:11px;color:var(--muted)">Zaznacz jeśli obraz Docker już działa — silnik pojawi się w "Działające"</div>
+                    <div style="font-size:11px;color:var(--muted)">Zaznacz jeśli obraz Docker już działa — typ wykonywania pojawi się w "Działające"</div>
                   </div>
                 </label>
               </div>
             </div>
-            <button type="submit" style="background:var(--blue);border:none;color:var(--text-strong);padding:10px 22px;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer">➕ Dodaj silnik</button>
+            <button type="submit" style="background:var(--blue);border:none;color:var(--text-strong);padding:10px 22px;border-radius:8px;font-size:14px;font-weight:700;cursor:pointer">➕ Dodaj typ wykonywania</button>
           </form>
         </div>
       </section>

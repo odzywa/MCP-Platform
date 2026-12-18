@@ -8,10 +8,10 @@ RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
 COPY drivers ./drivers
 COPY app ./app
 
-ENV MCP_PLATFORM_DB=/data/mcp_platform.db
-ENV MCP_PLATFORM_CONFIG_ROOT=/data/configs
-ENV MCP_RUNTIME_NETWORK=ai-net
-ENV MCP_RUNTIME_PUBLIC_PORT_BASE=19000
+ENV AGENTIS_DB=/data/agentis.db
+ENV AGENTIS_CONFIG_ROOT=/data/configs
+ENV AGENTIS_RUNTIME_NETWORK=ai-net
+ENV AGENTIS_RUNTIME_PUBLIC_PORT_BASE=19000
 
 # CELOWO root: operator zarządza kontenerami przez /var/run/docker.sock,
 # które należy do root:docker. Obraz bazowy UBI domyślnie działa jako 1001 —

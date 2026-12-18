@@ -69,7 +69,7 @@
     <div id="custom-image-row" style="display:none;margin-top:14px">
       <div class="gen-field">
         <label>Własny obraz Docker</label>
-        <input id="custom-image-input" list="image-list" placeholder="mcp-runtime-custom:latest" oninput="gUpdate()">
+        <input id="custom-image-input" list="image-list" placeholder="agentis-runtime-custom:latest" oninput="gUpdate()">
         <datalist id="image-list">{% for img in images %}<option value="{{ img }}">{{ img }}</option>{% endfor %}</datalist>
         <div class="hint">Obraz musi być zbudowany przez Runtime Image Builder lub dostępny lokalnie w Docker</div>
       </div>
@@ -375,9 +375,9 @@ function slugify(s) { return (s||'').toLowerCase().trim().replace(/[^a-z0-9]+/g,
 function safeJSON(s, def) { try { return JSON.parse(s||'null')||def; } catch(e) { return def; } }
 
 function resolveImage() {
-  if (gType === 'shell' || gType === 'mixed') return 'mcp-runtime-shell:latest';
-  if (gType === 'http') return 'mcp-runtime-http-gateway:latest';
-  return val('custom-image-input') || 'mcp-runtime-shell:latest';
+  if (gType === 'shell' || gType === 'mixed') return 'agentis-runtime-shell:latest';
+  if (gType === 'http') return 'agentis-runtime-http-gateway:latest';
+  return val('custom-image-input') || 'agentis-runtime-shell:latest';
 }
 function resolveExecTypes() {
   if (gType === 'shell') return ['shell'];

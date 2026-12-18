@@ -4,7 +4,9 @@ Templates live in app/templates (pages/, partials/, auth/), static assets in app
 Autoescaping is on: values are escaped unless they are Markup (helpers returning HTML
 wrap their output in Markup, partial templates are rendered with render_markup()).
 """
+import hashlib
 import json
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
@@ -28,6 +30,20 @@ env.globals.update(
     str=str, sum=sum, tuple=tuple, zip=zip,
     escape=escape, json=json, quote=quote,
 )
+
+
+@lru_cache(maxsize=None)
+def static_url(path: str) -> str:
+    """
+    URL of a file from app/static with a version derived from its content. The address changes
+    whenever the file does, so browsers never keep showing a stale stylesheet or script after
+    an upgrade. (Computed once per process — static files only change with a new image.)
+    """
+    digest = hashlib.md5((STATIC_DIR / path).read_bytes()).hexdigest()[:10]
+    return f"/static/{path}?v={digest}"
+
+
+env.globals["static_url"] = static_url
 
 
 def render(name: str, /, **ctx) -> str:

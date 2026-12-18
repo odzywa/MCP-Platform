@@ -61,7 +61,7 @@ async def _probe_mcp_server(url: str, auth_type: str, auth_token: str) -> dict[s
             try:
                 r = await client.post(mcp_url if mcp_url.endswith("/mcp") else f"{base_url}/mcp", json={
                     "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                    "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "MCP Platform", "version": "0.1"}},
+                    "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "Agentis", "version": "0.1"}},
                 })
                 if r.status_code == 200:
                     r2 = await client.post(mcp_url if mcp_url.endswith("/mcp") else f"{base_url}/mcp", json={

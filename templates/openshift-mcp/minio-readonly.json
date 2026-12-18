@@ -7,7 +7,7 @@
   "source": "builtin",
   "runtime_class": {
     "name": "shell-readonly",
-    "runtime_image": "mcp-runtime-shell:latest",
+    "runtime_image": "agentis-runtime-shell:latest",
     "allowed_execution_types": ["shell"],
     "security_profile": "restricted"
   },

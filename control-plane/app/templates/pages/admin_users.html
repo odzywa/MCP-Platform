@@ -34,14 +34,15 @@
     <section>
       <h2>👥 Wszyscy użytkownicy ({{ len(users) }})</h2>
       <table>
-        <thead><tr><th>Login</th><th>Rola</th><th>Utworzony</th><th>Status</th></tr></thead>
+        <thead><tr><th>Login</th><th>Źródło</th><th>Rola</th><th>Utworzony</th><th>Status</th></tr></thead>
         <tbody>{% for u in users %}        <tr>
           <td><b>{{ u['username'] }}</b></td>
-          <td>
+          <td>{% set src = u['auth_source'] or 'local' %}<span class="badge">{{ {'local': 'lokalne', 'oidc': 'SSO (OIDC)', 'ldap': 'LDAP'}.get(src, src) }}</span></td>
+          <td>{% if src != 'local' %}<span class="badge">{{ u['role'] }}</span> <span class="muted" style="font-size:11px">z grup u dostawcy tożsamości</span>{% else %}
             <form method="post" action="/admin/users/role/{{ u['id'] }}" style="display:flex;gap:6px">
               <select name="role" style="padding:5px 8px;font-size:12px;background:var(--surface-1);border:1px solid var(--border-strong);border-radius:5px;color:var(--text)">{% for r in ['read_only', 'read_write', 'admin'] %}<option value="{{ r }}" {% if r == u['role'] %}selected{% endif %}>{{ r }}</option>{% endfor %}</select>
               <button style="background:var(--surface-3);border:none;padding:5px 10px;border-radius:5px;color:var(--text);font-size:12px;cursor:pointer">Zmień</button>
-            </form>
+            </form>{% endif %}
           </td>
           <td class="muted" style="font-size:12px">{{ u['created_at'][:16].replace('T', ' ') }}</td>
           <td>

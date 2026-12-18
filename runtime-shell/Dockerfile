@@ -23,6 +23,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir --root-user-action=ignore -r requirements.txt
 COPY app ./app
+# Shared runtime code (approval/policy decisions), vendored inside this build context so a
+# plain `docker build` works with BOTH builders — compose/buildx and the operator's
+# classic docker-py builder (which cannot use named build contexts). Custom images built
+# FROM this one inherit it automatically.
+COPY runtime_common ./runtime_common
 RUN fix-permissions /app
 
 USER 1000:0

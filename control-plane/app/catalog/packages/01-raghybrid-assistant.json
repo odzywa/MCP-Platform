@@ -6,7 +6,7 @@
   "risk_level": "low",
   "runtime_class": {
     "name": "http-gateway",
-    "runtime_image": "mcp-runtime-http-gateway:latest",
+    "runtime_image": "agentis-runtime-http-gateway:latest",
     "allowed_execution_types": [
       "http_request"
     ],
@@ -18,7 +18,7 @@
       "name": "http_request",
       "description": "Adapter HTTP — wywołuje zewnętrzne REST API.",
       "adapter_type": "http",
-      "runtime_image": "mcp-runtime-http-gateway:latest",
+      "runtime_image": "agentis-runtime-http-gateway:latest",
       "implemented": true,
       "enabled": true,
       "risk_level": "low",

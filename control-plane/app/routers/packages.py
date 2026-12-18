@@ -38,7 +38,7 @@ def tool_packages_page(error: str = "") -> str:
             "risk_level": "low",
             "runtime_class": {
                 "name": "http-gateway",
-                "runtime_image": "mcp-runtime-http-gateway:latest",
+                "runtime_image": "agentis-runtime-http-gateway:latest",
                 "allowed_execution_types": ["http_request"],
                 "risk_level": "low",
                 "security_profile": "restricted",

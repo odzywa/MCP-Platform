@@ -4,16 +4,16 @@ This guide describes the intended Continue setup for the `RAGHybrid Assistant` r
 
 ## Continue config
 
-Use the SSE endpoint exposed by MCP Platform:
+Use the SSE endpoint exposed by Agentis:
 
 ```yaml
-name: RAGHybrid MCP Platform
+name: RAGHybrid Agentis
 version: 0.0.1
 schema: v1
 mcpServers:
   - name: RAGHybrid
     type: sse
-    url: http://mcp.dom:19041/sse
+    url: http://agentis.dom:19041/sse
 ```
 
 After changing runtime tools, reload Continue or restart VS Code. Continue can cache the MCP tool list.
@@ -67,7 +67,7 @@ Call the Continue-oriented context tool:
 ```bash
 curl -sS -X POST http://127.0.0.1:19041/mcp \
   -H 'Content-Type: application/json' \
-  --data '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hybridrag_context","arguments":{"query":"co to jest MCP Platform?","top_k":3}}}'
+  --data '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"hybridrag_context","arguments":{"query":"co to jest Agentis?","top_k":3}}}'
 ```
 
 Check the OpenWebUI surface:

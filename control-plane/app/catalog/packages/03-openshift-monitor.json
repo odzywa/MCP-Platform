@@ -6,7 +6,7 @@
   "risk_level": "high",
   "runtime_class": {
     "name": "shell-readwrite",
-    "runtime_image": "mcp-runtime-shell:latest",
+    "runtime_image": "agentis-runtime-shell:latest",
     "allowed_execution_types": [
       "shell"
     ],
@@ -22,7 +22,7 @@
       "name": "shell",
       "description": "Adapter shell — wykonuje komendy oc w izolowanym kontenerze.",
       "adapter_type": "shell",
-      "runtime_image": "mcp-runtime-shell:latest",
+      "runtime_image": "agentis-runtime-shell:latest",
       "implemented": true,
       "enabled": true,
       "risk_level": "high",

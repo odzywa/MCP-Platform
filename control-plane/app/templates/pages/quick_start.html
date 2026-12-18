@@ -49,7 +49,7 @@
       <button type="button" class="qs-type-btn" onclick="chooseType('package')">
         <div class="qs-icon">📦</div>
         <div class="qs-name">Gotowy zestaw</div>
-        <div class="qs-desc">Wybierz gotowy zestaw narzędzi z katalogu — tools, silnik i polityka konfigurują się automatycznie</div>
+        <div class="qs-desc">Wybierz gotowy zestaw narzędzi z katalogu — tools, typ wykonywania i polityka konfigurują się automatycznie</div>
       </button>
       <button type="button" class="qs-type-btn" onclick="chooseType('import')" style="grid-column:1/-1;display:flex;align-items:center;gap:16px;text-align:left;padding:16px 20px">
         <div class="qs-icon" style="font-size:28px;flex-shrink:0">📥</div>
@@ -148,11 +148,11 @@
               <div class="qs-field" style="margin:0 0 10px">
                 <label>Baza obrazu (FROM)</label>
                 <select id="build-base" style="font-size:13px" onchange="updateBaseHint()">
-                  {% for v, l in _builtin_images %}<option value="{{ v }}"{% if v == 'mcp-runtime-shell:latest' %}selected{% endif %}>{{ l }}</option>{% endfor %}
+                  {% for v, l in _builtin_images %}<option value="{{ v }}"{% if v == 'agentis-runtime-shell:latest' %}selected{% endif %}>{{ l }}</option>{% endfor %}
                   {% if _custom_options %}<optgroup label="── Wcześniej zbudowane ──">{{ _custom_options }}</optgroup>{% endif %}
                   <option value="__custom__">⌨️ Inny — wpisz ręcznie (zaawansowane)</option>
                 </select>
-                <input id="build-base-custom" placeholder="musi zawierać serwer MCP (zbudowany na bazie mcp-runtime-shell lub http-gateway)" style="display:none;font-size:13px;margin-top:6px">
+                <input id="build-base-custom" placeholder="musi zawierać serwer MCP (zbudowany na bazie agentis-runtime-shell lub http-gateway)" style="display:none;font-size:13px;margin-top:6px">
                 <div id="base-hint" class="hint" style="margin-top:4px;color:var(--info)">
                   ✅ Zawiera: <b>oc, kubectl, curl, jq</b> + Python 3.12 (Debian Slim) — dodasz tylko brakujące narzędzia
                 </div>
@@ -201,6 +201,12 @@
                   <div style="color:var(--muted);font-size:12px">Platforma buduje Docker image z Twoimi narzędziami. Możesz czekać lub wrócić później.</div>
                 </div>
               </div>
+            </div>
+            <div id="build-error" style="display:none;margin-top:12px;background:var(--danger-bg);border:2px solid var(--danger-border);border-radius:8px;padding:14px 16px">
+              <div style="font-weight:800;color:var(--danger);font-size:14px;margin-bottom:8px">❌ Budowanie nie powiodło się</div>
+              <code id="build-error-msg" style="display:block;font-size:11px;color:var(--warning);word-break:break-all;line-height:1.6"></code>
+              <div id="build-error-hint" style="margin-top:8px;font-size:12px;color:var(--text)"></div>
+              <button type="button" onclick="qsBuildReset()" style="background:var(--surface-3);border:none;color:var(--text-strong);padding:8px 14px;border-radius:6px;font-size:12px;cursor:pointer;margin-top:10px">← Popraw i spróbuj ponownie</button>
             </div>
           </div>
         </div>
@@ -545,6 +551,13 @@ document.addEventListener('input', function(e) {
                 <div style="color:var(--muted);font-size:12px;margin-top:2px">Zapobiega usuwaniu danych, resetowaniu konfiguracji, drop/truncate</div>
               </div>
             </label>
+            <label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer">
+              <input type="checkbox" name="policy_require_approval" value="1" checked style="width:auto;margin-top:2px;flex-shrink:0">
+              <div>
+                <div style="font-weight:700;font-size:13px;color:var(--text-strong)">✋ Pytaj o akceptację w czacie</div>
+                <div style="color:var(--muted);font-size:12px;margin-top:2px">Serwery shell: zanim narzędzie zapisujące lub usuwające się wykona, w czacie pojawi się prośba o zgodę (okno w kliencie, link albo kod z aplikacji Authenticator). Model nie może zatwierdzić sam. Działa, gdy narzędzia nie są zablokowane opcjami wyżej.</div>
+              </div>
+            </label>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:4px">
               <div class="qs-field" style="margin:0">
                 <label>⏱️ Timeout (sekundy)</label>
@@ -592,6 +605,7 @@ document.addEventListener('input', function(e) {
   </div>
 </div>
 
+<script src="{{ static_url('js/image-build.js') }}"></script>
 <script>
 function chooseType(t) {
   document.getElementById('qs-type').value = t;
@@ -638,13 +652,13 @@ window.updateBaseHint = function() {
   var custom = document.getElementById('build-base-custom');
   var hint = document.getElementById('base-hint');
   var hints = {
-    'mcp-runtime-shell:latest': '✅ Zawiera: <b>oc, kubectl, curl, jq</b> + Python 3.12 (UBI9 / RHEL 9) — dodaj tylko brakujące narzędzia. Nazwy pakietów wg RHEL, np. <code>iputils</code>, <code>postgresql</code>',
-    'mcp-runtime-http-gateway:latest': '✅ HTTP gateway — brak oc/kubectl, Python 3.12',
-    'mcp-runtime-openapi:latest': '✅ <b>Auto-MCP z OpenAPI</b> — ustaw <code>BACKEND_BASE_URL</code> i <code>OPENAPI_SPEC_URL</code>; narzędzia generowane automatycznie z każdego endpointu',
+    'agentis-runtime-shell:latest': '✅ Zawiera: <b>oc, kubectl, curl, jq</b> + Python 3.12 (UBI9 / RHEL 9) — dodaj tylko brakujące narzędzia. Nazwy pakietów wg RHEL, np. <code>iputils</code>, <code>postgresql</code>',
+    'agentis-runtime-http-gateway:latest': '✅ HTTP gateway — brak oc/kubectl, Python 3.12',
+    'agentis-runtime-openapi:latest': '✅ <b>Auto-MCP z OpenAPI</b> — ustaw <code>BACKEND_BASE_URL</code> i <code>OPENAPI_SPEC_URL</code>; narzędzia generowane automatycznie z każdego endpointu',
     'python:3.12-slim': '⚠️ Czysty Python Debian — brak oc/kubectl/curl. Dodaj <b>curl ca-certificates</b> w APT',
     'python:3.11-slim': '⚠️ Python 3.11 Debian — brak oc/kubectl',
     'debian:bookworm-slim': '⚠️ Czysty Debian — brak wszystkiego, musisz dodać wszystkie potrzebne paczki APT',
-    '__custom__': '⚠️ <b>UWAGA:</b> Czysty obraz OS (ubuntu, debian, alpine) nie zadziała! Obraz musi być zbudowany na bazie <b>mcp-runtime-shell:latest</b> lub <b>mcp-runtime-http-gateway:latest</b> — tylko te mają wbudowany serwer MCP (uvicorn). Przykład: <code>FROM mcp-runtime-shell:latest</code>'
+    '__custom__': '⚠️ <b>UWAGA:</b> Czysty obraz OS (ubuntu, debian, alpine) nie zadziała! Obraz musi być zbudowany na bazie <b>agentis-runtime-shell:latest</b> lub <b>agentis-runtime-http-gateway:latest</b> — tylko te mają wbudowany serwer MCP (uvicorn). Przykład: <code>FROM agentis-runtime-shell:latest</code>'
   };
   custom.style.display = sel.value === '__custom__' ? 'block' : 'none';
   if (hint) hint.innerHTML = hints[sel.value] || '';
@@ -665,6 +679,7 @@ window.qsAddEnv = function() {
 
 window.qsBuildReset = function() {
   document.getElementById('build-progress').style.display = 'none';
+  document.getElementById('build-error').style.display = 'none';
   document.getElementById('build-btn').disabled = false;
   document.getElementById('build-btn').textContent = '🔨 Spróbuj ponownie';
 };
@@ -674,71 +689,46 @@ window.startBuild = function() {
   var pip = (document.getElementById('build-pip').value || '').trim();
   if (!apt && !pip) { document.getElementById('build-apt').focus(); return; }
   var selBase = document.getElementById('build-base');
-  var baseVal = selBase && selBase.value !== '__custom__' ? selBase.value : (document.getElementById('build-base-custom').value.trim() || 'mcp-runtime-shell:latest');
-  var basePart = baseVal.split('/').pop().replace(/[^a-z0-9]/gi,'-').replace(/-+/g,'-').replace(/^-|-$/g,'').toLowerCase().replace(/:[^:]*$/,'');
-  var aptPart = apt.split(/\s+/).slice(0,3).map(function(p){return p.replace(/[^a-z0-9]/g,'').substring(0,12);}).filter(Boolean).join('-');
-  var namePart = (aptPart || pip.split(/\s+/)[0].replace(/[^a-z0-9]/g,'').substring(0,12) || 'env');
-  var rcName = basePart + '-' + namePart;
-  _buildRcName = rcName;
-  var imgTag = 'mcp-runtime-' + rcName + ':latest';
-  var selBase = document.getElementById('build-base');
-  var baseImage = selBase && selBase.value !== '__custom__' ? selBase.value : (document.getElementById('build-base-custom').value.trim() || 'mcp-runtime-shell:latest');
+  var baseImage = selBase && selBase.value !== '__custom__' ? selBase.value : (document.getElementById('build-base-custom').value.trim() || 'agentis-runtime-shell:latest');
+  var n = mcpImageBuild.names(baseImage, apt, pip);
+  _buildRcName = n.runtimeClass;
   document.getElementById('build-btn').disabled = true;
+  document.getElementById('build-error').style.display = 'none';
   document.getElementById('build-progress').style.display = 'block';
-  document.getElementById('build-status-text').textContent = 'Budowanie obrazu Docker na bazie ' + baseImage + '... (może potrwać 2-5 minut)';
+  document.getElementById('build-spinner').textContent = '⏳';
+  document.getElementById('build-status-text').textContent = 'Budowanie obrazu ' + n.image + ' na bazie ' + baseImage + '... (może potrwać 2-5 minut)';
 
-  var body = new URLSearchParams({
-    image: imgTag, base_image: baseImage,
-    runtime_class: rcName, apt_packages: apt, pip_packages: pip,
+  mcpImageBuild.start({
+    image: n.image, base_image: baseImage,
+    runtime_class: n.runtimeClass, apt_packages: apt, pip_packages: pip,
     allowed_execution_types: 'shell', risk_level: 'low', security_profile: 'restricted'
-  });
-  fetch('/api/runtime-images/build', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body: body.toString(), redirect:'manual' })
-  .then(function(r) {
-    // poll build status
-    var polls = 0;
-    var t = setInterval(function() {
-      polls++;
-      fetch('/api/runtime-image-builds/latest?rc=' + encodeURIComponent(rcName))
-      .then(function(r2) { return r2.json(); })
-      .then(function(d) {
-        if (d.status === 'done') {
-          clearInterval(t);
-          document.getElementById('build-spinner').textContent = '✅';
-          document.getElementById('build-status-text').textContent = 'Środowisko zbudowane! Możesz teraz wpisać komendę.';
-          // set runtime class hidden input (for POST handler)
-          var rcInput = document.getElementById('shell-rc-name');
-          if (!rcInput) {
-            rcInput = document.createElement('input');
-            rcInput.type = 'hidden'; rcInput.name = 'shell_runtime_class'; rcInput.id = 'shell-rc-name';
-            document.getElementById('qs-form').appendChild(rcInput);
-          }
-          rcInput.value = rcName;
-          setTimeout(function() {
-            document.getElementById('shell-s0').style.display = 'none';
-            document.getElementById('shell-s1').style.display = '';
-          }, 1000);
-        } else if (d.status === 'failed') {
-          clearInterval(t);
-          document.getElementById('build-spinner').textContent = '❌';
-          var errMsg = d.error || 'nieznany błąd';
-          var hint = '';
-          if (errMsg.indexOf('non-zero code: 100') !== -1 || errMsg.indexOf('Unable to locate package') !== -1) {
-            hint = '<br><br>💡 <b>Błąd 100 = paczka nie istnieje w Debian APT.</b><br>Sprawdź nazwę — np. <code>postgres-client</code> ❌ → <code>postgresql-client</code> ✅<br>Szukaj na <a href="https://packages.debian.org" target="_blank" style="color:var(--info)">packages.debian.org</a>';
-          } else if (errMsg.indexOf('non-zero code: 1') !== -1) {
-            hint = '<br><br>💡 Sprawdź nazwy pakietów na <a href="https://packages.debian.org" target="_blank" style="color:var(--info)">packages.debian.org</a>';
-          }
-          document.getElementById('build-progress').innerHTML =
-            '<div style="background:var(--danger-bg);border:2px solid var(--danger-border);border-radius:8px;padding:14px 16px">' +
-            '<div style="font-weight:800;color:var(--danger);font-size:14px;margin-bottom:8px">❌ Budowanie nie powiodło się</div>' +
-            '<code style="font-size:11px;color:var(--warning);word-break:break-all;line-height:1.6">' + errMsg.slice(0, 300) + '</code>' +
-            hint +
-            '<br><br><button type="button" onclick="qsBuildReset()" ' +
-            'style="background:var(--surface-3);border:none;color:var(--text-strong);padding:8px 14px;border-radius:6px;font-size:12px;cursor:pointer;margin-top:8px">← Popraw i spróbuj ponownie</button>' +
-            '</div>';
-          document.getElementById('build-btn').disabled = false;
-        } else if (polls > 90) { clearInterval(t); document.getElementById('build-status-text').textContent = 'Timeout — sprawdź logi w Paczki tools.'; }
-      }).catch(function() { if (polls > 5) clearInterval(t); });
-    }, 3000);
+  }, {
+    done: function() {
+      document.getElementById('build-spinner').textContent = '✅';
+      document.getElementById('build-status-text').textContent = 'Środowisko zbudowane! Możesz teraz wpisać komendę.';
+      // runtime class for the POST handler
+      var rcInput = document.getElementById('shell-rc-name');
+      if (!rcInput) {
+        rcInput = document.createElement('input');
+        rcInput.type = 'hidden'; rcInput.name = 'shell_runtime_class'; rcInput.id = 'shell-rc-name';
+        document.getElementById('qs-form').appendChild(rcInput);
+      }
+      rcInput.value = n.runtimeClass;
+      setTimeout(function() {
+        document.getElementById('shell-s0').style.display = 'none';
+        document.getElementById('shell-s1').style.display = '';
+      }, 1000);
+    },
+    failed: function(msg, hint) {
+      document.getElementById('build-progress').style.display = 'none';
+      document.getElementById('build-error-msg').textContent = String(msg).slice(0, 600);
+      document.getElementById('build-error-hint').textContent = hint ? '💡 ' + hint : '';
+      document.getElementById('build-error').style.display = 'block';
+      document.getElementById('build-btn').disabled = false;
+    },
+    timeout: function() {
+      document.getElementById('build-status-text').textContent = 'Budowanie trwa dłużej niż zwykle — status sprawdzisz w zakładce Obrazy.';
+    }
   });
 };
 function goBack() {

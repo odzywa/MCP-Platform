@@ -6,7 +6,7 @@
   "template": "openshift-monitor",
   "status": "draft",
   "risk_level": "high",
-  "image": "mcp-runtime-shell:latest",
+  "image": "agentis-runtime-shell:latest",
   "on_existing": "sync_tools",
   "tools_from_package": "openshift-monitor",
   "policy": {

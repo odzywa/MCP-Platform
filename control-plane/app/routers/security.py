@@ -174,13 +174,11 @@ async def security_apply_template(runtime_id: str, request: Request):
         "dev":      {"require_read_only": False, "block_write_tools": False, "block_destructive_tools": False, "timeout_seconds": 120, "max_payload_bytes": 1048576, "max_response_bytes": 20971520},
     }
     policy = templates.get(tpl, templates["strict"])
-    # Preserve allowed_binaries from current policy
+    # The template sets only its own fields; allowlists, blocklists and approval rules stay
     current = store.one(sql.SELECT_POLICY_JSON_BY_RUNTIME, (runtime_id,))
     if current:
         try:
-            existing = json.loads(current["policy_json"])
-            if existing.get("allowed_binaries"):
-                policy["allowed_binaries"] = existing["allowed_binaries"]
+            policy = {**json.loads(current["policy_json"]), **policy}
         except Exception:
             pass
     store.execute(

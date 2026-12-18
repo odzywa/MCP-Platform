@@ -6,7 +6,7 @@ Kompletna instrukcja krok po kroku — od pomysłu na tools, przez Package Gener
 
 ## Zależności platformy — pakiety i frameworki
 
-### mcp-platform (control plane)
+### agentis (control plane)
 
 | Pakiet | Wersja | Cel |
 |--------|--------|-----|
@@ -22,7 +22,7 @@ Kompletna instrukcja krok po kroku — od pomysłu na tools, przez Package Gener
 
 ---
 
-### mcp-runtime-shell
+### agentis-runtime-shell
 
 | Pakiet | Wersja | Cel |
 |--------|--------|-----|
@@ -36,7 +36,7 @@ Kompletna instrukcja krok po kroku — od pomysłu na tools, przez Package Gener
 
 ---
 
-### mcp-runtime-http-gateway
+### agentis-runtime-http-gateway
 
 | Pakiet | Wersja | Cel |
 |--------|--------|-----|
@@ -91,7 +91,7 @@ Platforma dostarcza dwa gotowe obrazy Docker które zawierają wbudowany serwer 
 
 ---
 
-### mcp-runtime-shell:latest
+### agentis-runtime-shell:latest
 
 **Skąd pochodzi:** budowany przez `docker compose --profile build-only build` z katalogu `runtime-shell/`
 
@@ -138,7 +138,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
 
 ---
 
-### mcp-runtime-http-gateway:latest
+### agentis-runtime-http-gateway:latest
 
 **Skąd pochodzi:** budowany z katalogu `runtime-http-gateway/`
 
@@ -174,7 +174,7 @@ Jeśli potrzebujesz narzędzi których nie ma w bazowych obrazach (np. `psql`, `
 
 ```dockerfile
 # ZAWSZE zaczynaj od obrazu platformy — nigdy od czystego OS
-FROM mcp-runtime-shell:latest
+FROM agentis-runtime-shell:latest
 
 # Dodaj swoje narzędzia
 RUN apt-get update && apt-get install -y postgresql-client && rm -rf /var/lib/apt/lists/*
@@ -209,7 +209,7 @@ Nie piszesz kodu. Konfigurujesz tools wizualnie, platforma generuje gotowy serwe
 
 ## ŚCIEŻKA A — HTTP Request Tool (najprostsza)
 
-Nie potrzebujesz custom obrazu. Używasz gotowego `mcp-runtime-http-gateway:latest`.
+Nie potrzebujesz custom obrazu. Używasz gotowego `agentis-runtime-http-gateway:latest`.
 
 ### Przykład: Tool wywołujący dowolne REST API
 
@@ -218,13 +218,13 @@ Nie potrzebujesz custom obrazu. Używasz gotowego `mcp-runtime-http-gateway:late
 ### Krok 1 — Otwórz Package Generator
 
 ```
-http://mcp.dom:18100/tool-packages
+http://agentis.dom:18100/tool-packages
 → kliknij zielony przycisk  + Generuj paczkę
 ```
 
 Lub bezpośrednio:
 ```
-http://mcp.dom:18100/tool-packages/generate
+http://agentis.dom:18100/tool-packages/generate
 ```
 
 ---
@@ -244,7 +244,7 @@ http://mcp.dom:18100/tool-packages/generate
 
 | Pole | Wartość dla HTTP tools |
 |------|----------------------|
-| Runtime image | `mcp-runtime-http-gateway:latest` |
+| Runtime image | `agentis-runtime-http-gateway:latest` |
 | Runtime class name | `http-gateway` (wpisz lub zostaw auto) |
 | Execution types | ✅ tylko `http_request` |
 | Security profile | `restricted` |
@@ -360,7 +360,7 @@ Wynik pojawia się od razu na stronie.
 {
   "mcpServers": {
     "gitlab": {
-      "url": "http://mcp.dom:PORT/mcp",
+      "url": "http://agentis.dom:PORT/mcp",
       "transport": "streamable-http"
     }
   }
@@ -375,7 +375,7 @@ Port widzisz na stronie runtime w polu Endpoint.
 
 ## ŚCIEŻKA B — Shell Tool z curl/jq
 
-Obraz `mcp-runtime-shell:latest` ma już zainstalowane: `curl`, `jq`, `oc`, `kubectl`.
+Obraz `agentis-runtime-shell:latest` ma już zainstalowane: `curl`, `jq`, `oc`, `kubectl`.
 
 ### Przykład: Tool robiący HTTP GET przez curl
 
@@ -403,7 +403,7 @@ Tool Packages → + Generuj paczkę
 
 | Pole | Wartość |
 |------|---------|
-| Runtime image | `mcp-runtime-shell:latest` |
+| Runtime image | `agentis-runtime-shell:latest` |
 | Runtime class name | `shell-readonly` |
 | Execution types | ✅ tylko `shell` |
 | Security profile | `restricted` |
@@ -481,8 +481,8 @@ Tool Packages → sekcja "Runtime Image Builder"
 
 | Pole | Przykład |
 |------|---------|
-| Image tag | `mcp-runtime-oc:latest` |
-| Base image | `mcp-runtime-shell:latest` |
+| Image tag | `agentis-runtime-oc:latest` |
+| Base image | `agentis-runtime-shell:latest` |
 | Runtime class name | `openshift-readonly` |
 | Allowed execution types | `shell` |
 | APT packages | `curl ca-certificates` |
@@ -497,7 +497,7 @@ RUN curl -L https://mirror.openshift.com/pub/openshift-v4/clients/ocp/stable/ope
     && rm /tmp/oc.tar.gz
 ```
 
-> **Uwaga:** `mcp-runtime-shell:latest` ma już `oc` i `kubectl`.
+> **Uwaga:** `agentis-runtime-shell:latest` ma już `oc` i `kubectl`.
 > Image Builder potrzebujesz tylko dla niestandardowych narzędzi.
 
 Kliknij **Build Runtime Image** → operator buduje w tle.
@@ -583,7 +583,7 @@ Każdy runtime wystawia endpoint `GET /openwebui/openapi.json` z pełnym OpenAPI
 
 Adres do wpisania w OpenWebUI → Admin → Tool Servers:
 ```
-http://mcp.dom:PORT/openwebui
+http://agentis.dom:PORT/openwebui
 ```
 
 > **Uwaga:** wpisz `/openwebui`, nie `/openwebui/openapi.json` — OpenWebUI sam doda `/openapi.json`.
@@ -594,7 +594,7 @@ OpenWebUI wysyła wywołania narzędzi na `POST /openwebui/tools/{tool_name}`.
 
 Na stronie runtime → sekcja **Połączenia** → link **OpenWebUI Python Tool**.
 Skopiuj link i w OpenWebUI → Tools → Import from URL.
-Link ma format: `http://mcp.dom:18100/api/runtimes/{id}/openwebui-tool.py`
+Link ma format: `http://agentis.dom:18100/api/runtimes/{id}/openwebui-tool.py`
 
 ### Logowanie wywołań (Wywołania tab)
 
@@ -627,7 +627,7 @@ Narzędzie Python (importowane przez link) działa bezpośrednio w procesie Open
 
 Wygenerowany kod wyciąga te dane i wysyła je jako nagłówki `X-Model` i `X-Real-IP` do runtime.
 
-> **Uwaga:** Jeśli OpenWebUI i MCP Platform działają na tym samym hoście lub w tej samej sieci Docker, IP może pokazywać adres wewnętrzny (NAT), a nie rzeczywiste IP użytkownika.
+> **Uwaga:** Jeśli OpenWebUI i Agentis działają na tym samym hoście lub w tej samej sieci Docker, IP może pokazywać adres wewnętrzny (NAT), a nie rzeczywiste IP użytkownika.
 
 ---
 
@@ -671,7 +671,7 @@ Sprawdź endpoint URL w Lifecycle section
 
 ### Tool Server w OpenWebUI zwraca 404
 ```
-Sprawdź czy URL wpisany bez /openapi.json: http://mcp.dom:PORT/openwebui
+Sprawdź czy URL wpisany bez /openapi.json: http://agentis.dom:PORT/openwebui
 OpenWebUI sam woła /openwebui/openapi.json i /openwebui/tools/{name}
 ```
 
@@ -747,8 +747,8 @@ Trzy kompletne przepisy. Każdy możesz wyklikać w UI bez pisania kodu.
 
 **Cel:** model może zapytać bazę SQL, dostaje wyniki tabelaryczne.
 
-**Obraz:** `mcp-runtime-mcp-runtime-shell-latest-postgresqlcl:latest` (ma psql)
-— jeśli go nie ma, zbuduj przez Image Builder z base `mcp-runtime-shell:latest` + APT package `postgresql-client`
+**Obraz:** `agentis-runtime-agentis-runtime-shell-latest-postgresqlcl:latest` (ma psql)
+— jeśli go nie ma, zbuduj przez Image Builder z base `agentis-runtime-shell:latest` + APT package `postgresql-client`
 
 #### Krok 1 — Utwórz read-only użytkownika w bazie (jednorazowo w psql)
 
@@ -769,7 +769,7 @@ Tool Packages → + Generuj paczkę
 | Pole | Wartość |
 |------|---------|
 | Nazwa | `PostgreSQL Read-Only` |
-| Runtime image | `mcp-runtime-mcp-runtime-shell-latest-postgresqlcl:latest` |
+| Runtime image | `agentis-runtime-agentis-runtime-shell-latest-postgresqlcl:latest` |
 | Execution types | ✅ `shell` |
 | Risk | `medium` |
 | Security profile | `restricted` |
@@ -841,13 +841,13 @@ Arguments: {"query": "SELECT table_name FROM information_schema.tables WHERE tab
 
 **Cel:** model może odpytać zdalny serwer Linux — logi, procesy, dyski, usługi.
 
-**Obraz:** `mcp-runtime-shell:latest` (ma ssh/sshpass)
+**Obraz:** `agentis-runtime-shell:latest` (ma ssh/sshpass)
 — lub generic-runtime z SSH execution type jeśli potrzebujesz pełnego SSH adapter
 
 #### Krok 1 — Przygotuj SSH key na serwerze (jednorazowo)
 
 ```bash
-# Na maszynie MCP Platform:
+# Na maszynie Agentis:
 ssh-keygen -t ed25519 -f /tmp/mcp_key -N ""
 cat /tmp/mcp_key.pub
 
@@ -860,7 +860,7 @@ echo "ssh-ed25519 AAAA... mcp-readonly" >> ~/.ssh/authorized_keys
 | Pole | Wartość |
 |------|---------|
 | Nazwa | `Linux Server Read-Only` |
-| Runtime image | `mcp-runtime-shell:latest` |
+| Runtime image | `agentis-runtime-shell:latest` |
 | Execution types | ✅ `shell` |
 | Risk | `medium` |
 | Security profile | `restricted` |
@@ -938,7 +938,7 @@ Arguments: {"host": "192.168.1.50", "user": "admin", "service": "nginx", "lines"
 
 **Wymaganie:** RouterOS 7.1+ z włączonym REST API (`/ip service set www-ssl enabled=yes` lub www)
 
-**Obraz:** `mcp-runtime-http-gateway:latest` (czyste HTTP, nie potrzebujesz shell)
+**Obraz:** `agentis-runtime-http-gateway:latest` (czyste HTTP, nie potrzebujesz shell)
 
 #### Krok 1 — Włącz REST API na MikroTiku
 
@@ -962,7 +962,7 @@ Utwórz read-only użytkownika:
 | Pole | Wartość |
 |------|---------|
 | Nazwa | `MikroTik Read-Only` |
-| Runtime image | `mcp-runtime-http-gateway:latest` |
+| Runtime image | `agentis-runtime-http-gateway:latest` |
 | Execution types | ✅ `http_request` |
 | Risk | `medium` |
 | Security profile | `restricted` |

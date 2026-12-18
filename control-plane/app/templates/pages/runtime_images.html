@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 {% macro status_badge(status) -%}
-<span class="badge {{ {'done': 'running', 'failed': 'failed', 'pending': 'deploying', 'running': 'deploying', 'builtin': 'running'}.get(status, '') }}" style="font-size:11px">{{ {'builtin': '✅ wbudowany', 'done': '✅ gotowy', 'pending': '⏳ w kolejce', 'running': '🔨 buduje się', 'failed': '❌ błąd'}.get(status, status) }}</span>
+<span class="badge {{ {'done': 'running', 'failed': 'failed', 'pending': 'deploying', 'running': 'deploying', 'deleting': 'deploying', 'builtin': 'running'}.get(status, '') }}" style="font-size:11px">{{ {'builtin': '✅ wbudowany', 'done': '✅ gotowy', 'pending': '⏳ w kolejce', 'running': '🔨 buduje się', 'failed': '❌ błąd', 'deleting': '🗑️ usuwanie'}.get(status, status) }}</span>
 {%- endmacro %}
 <style>
 .img-step { border:1px solid var(--line); border-radius:10px; padding:16px 18px; background:var(--panel-2); margin-bottom:12px; }
@@ -77,15 +77,15 @@
 
     <div class="img-step">
       <div class="img-step-title"><span class="img-step-num">3</span>Nazwa nowego obrazu</div>
-      <input name="image" id="img-tag" value="mcp-runtime-custom:latest" required>
-      <div class="hint">Pod tą nazwą obraz pojawi się jako środowisko do wyboru w kreatorach serwerów (typ środowiska: <code id="img-class-hint">mcp-runtime-custom</code>).</div>
+      <input name="image" id="img-tag" value="agentis-runtime-custom:latest" required>
+      <div class="hint">Pod tą nazwą obraz pojawi się jako środowisko do wyboru w kreatorach serwerów (typ środowiska: <code id="img-class-hint">agentis-runtime-custom</code>).</div>
     </div>
 
     <details style="margin-bottom:12px">
       <summary>⚙️ Zaawansowane</summary>
       <div class="grid3" style="margin-bottom:12px">
         <div><label>Nazwa typu środowiska</label><input name="runtime_class" id="img-class" placeholder="domyślnie z nazwy obrazu"></div>
-        <div><label>Silniki wykonania</label><input name="allowed_execution_types" id="img-exec" placeholder="dziedziczone z obrazu bazowego"></div>
+        <div><label>Typy wykonywania</label><input name="allowed_execution_types" id="img-exec" placeholder="dziedziczone z obrazu bazowego"></div>
         <div><label>Ryzyko</label><select name="risk_level"><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></div>
       </div>
       <label>Security profile</label>
@@ -185,6 +185,7 @@
     })
     .then(function(r) {
       if (r.status === 403) { alert('Brak uprawnień — wymagana rola admin'); return null; }
+      if (r.status === 409) return r.json();
       if (!r.ok) { alert('Błąd serwera: ' + r.status); return null; }
       return r.json();
     })

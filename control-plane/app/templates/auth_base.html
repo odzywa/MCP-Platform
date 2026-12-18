@@ -1,15 +1,12 @@
 <!doctype html>
 {% from "partials/icons.html" import icon %}
 <html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ title }} — MCP Platform</title>{{ _FAVICON_TAG }}<link rel="stylesheet" href="/static/css/base.css"></head>
+<title>{{ title }} — Agentis</title>{{ _FAVICON_TAG }}<link rel="stylesheet" href="{{ static_url('css/base.css') }}"></head>
 <body class="centered">
   <div class="auth-box">
-    <div class="auth-brand">
-      <span class="brand-logo">{{ icon("logo", 20) }}</span>
-      <span>
-        <span class="auth-logo" style="display:block">MCP Platform</span>
-        <span class="auth-sub" style="display:block">Platforma MCP serverów</span>
-      </span>
+    <div class="auth-brand" style="justify-content:center">
+      <img src="{{ static_url('img/mark.svg') }}" alt="" width="40" height="40">
+      <span style="font-size:30px;font-weight:700;color:var(--text-strong);letter-spacing:-.01em">Agentis</span>
     </div>
     {% block content %}{% endblock %}
   </div>

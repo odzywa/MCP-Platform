@@ -84,7 +84,7 @@ async def create_runtime_class(request: Request):
     if not runtime_image:
         return RedirectResponse(f"/runtime-classes?error={quote('Obraz Docker jest wymagany')}", status_code=303)
     if not allowed:
-        return RedirectResponse(f"/runtime-classes?error={quote('Wybierz co najmniej jeden silnik wykonania')}", status_code=303)
+        return RedirectResponse(f"/runtime-classes?error={quote('Wybierz co najmniej jeden typ wykonywania')}", status_code=303)
     now = store.now_iso()
     store.execute(
         """

@@ -1,4 +1,4 @@
-/* MCP Platform — design tokens and base components.
+/* Agentis — design tokens and base components.
    Templates use the semantic variables below (never hard-coded colors), so the whole UI
    follows one palette. Legacy names (--blue, --line, --panel…) are kept as aliases. */
 :root {

@@ -25,7 +25,7 @@
     Jak AI (Claude, ChatGPT, Copilot) może wywoływać Twoje narzędzia,<br>API i komendy — bez dostępu do całego systemu?
   </div>
   <div style="color:var(--success);font-size:14px;line-height:1.7">
-    MCP Platform tworzy <b>izolowane kontenery</b> z dokładnie tymi narzędziami które chcesz udostępnić.
+    Agentis tworzy <b>izolowane kontenery</b> z dokładnie tymi narzędziami które chcesz udostępnić.
     AI pyta kontener, kontener wykonuje operację, AI dostaje odpowiedź. Nic więcej nie jest dostępne.
   </div>
 </div>
@@ -55,7 +55,7 @@
     <div class="doc-step" style="border-color:var(--purple-border)">
       <div style="font-size:11px;font-weight:800;color:var(--purple);letter-spacing:1px;text-transform:uppercase;margin-bottom:6px">Krok 4</div>
       <div style="font-weight:700;color:var(--text-strong);margin-bottom:4px">🔌 Serwer MCP nasłuchuje</div>
-      <div class="muted">Kontener wystawia endpoint np. <code>http://mcp.dom:19500/mcp</code> — wklejasz go do Continue, OpenWebUI lub innego klienta AI.</div>
+      <div class="muted">Kontener wystawia endpoint np. <code>http://agentis.dom:19500/mcp</code> — wklejasz go do Continue, OpenWebUI lub innego klienta AI.</div>
     </div>
     <div class="doc-arrow">↓</div>
     <div class="doc-step" style="border-color:var(--border)">
@@ -90,12 +90,12 @@
       <div style="font-size:24px;margin-bottom:8px">🛠️</div>
       <div style="font-weight:800;color:var(--text-strong);margin-bottom:6px">Kreator zaawansowany</div>
       <div class="muted" style="font-size:13px;line-height:1.7;margin-bottom:12px">
-        4-krokowy wizard z pełną kontrolą. Wybierz silnik (HTTP, Shell lub OpenAPI), paczkę lub zbuduj od zera — z własnym środowiskiem Docker i polityką.
+        4-krokowy wizard z pełną kontrolą. Wybierz typ wykonywania (HTTP, Shell lub OpenAPI), paczkę lub zbuduj od zera — z własnym środowiskiem Docker i polityką.
       </div>
       <div style="font-size:12px;color:var(--info);line-height:1.8">
         ✅ Wybór paczki tools<br>
         ✅ Własny obraz Docker (APT packages)<br>
-        ✅ Silnik OpenAPI — auto-tools z dowolnego REST API<br>
+        ✅ Typ wykonywania OpenAPI — auto-tools z dowolnego REST API<br>
         ✅ Pełna konfiguracja polityki
       </div>
       <a href="/create" style="display:block;margin-top:14px;background:var(--surface-3);color:var(--text-strong);text-align:center;padding:8px;border-radius:6px;font-weight:700;font-size:13px;text-decoration:none">Otwórz →</a>
@@ -169,7 +169,7 @@
     <div style="background:var(--surface-1);border-bottom:1px solid var(--line);padding:14px 20px">
       <div style="font-size:11px;font-weight:800;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:8px">Dla kogo</div>
       <div style="font-size:13px;color:var(--text);line-height:1.7">
-        Dla osób które chcą dobrać środowisko, politykę bezpieczeństwa i silnik wykonania ręcznie.
+        Dla osób które chcą dobrać środowisko, politykę bezpieczeństwa i typ wykonywania ręcznie.
       </div>
     </div>
 
@@ -188,7 +188,7 @@
       <div style="font-size:13px;color:var(--text);line-height:1.9">
         📦 Gotowa paczka — instaluje wszystkie tools z katalogu<br>
         🔧 Od zera — sam definiujesz tools po uruchomieniu<br>
-        <span style="color:var(--muted)">+ pełny wybór silnika i obrazu Docker</span>
+        <span style="color:var(--muted)">+ pełny wybór typu wykonywania i obrazu Docker</span>
       </div>
     </div>
 
@@ -277,11 +277,11 @@
       <h3 style="color:var(--info)">Jak uruchomić?</h3>
       <div class="muted" style="font-size:13px;line-height:1.8">
         1. Idź do <a href="/create" style="color:var(--info)">Kreator zaawansowany</a><br>
-        2. Krok 1 — wybierz silnik <b>📄 OpenAPI Spec</b><br>
+        2. Krok 1 — wybierz typ wykonywania <b>📄 OpenAPI Spec</b><br>
         3. Wpisz <b>URL serwisu</b> (np. <code>http://moja-api:8000</code>)<br>
         4. Opcjonalnie: URL do spec, token autoryzacji<br>
         5. Krok 2 → 3 → 4 — reszta jak zwykle<br><br>
-        Kontener startuje z obrazem <code>mcp-runtime-openapi:latest</code>.
+        Kontener startuje z obrazem <code>agentis-runtime-openapi:latest</code>.
       </div>
     </div>
 
@@ -465,7 +465,7 @@
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
 
       <div style="background:var(--surface-1);border:1px solid var(--border);border-radius:10px;padding:12px">
-        <div style="font-size:11px;font-weight:800;color:var(--info);margin-bottom:6px">🗄️ SQLite — mcp_platform.db</div>
+        <div style="font-size:11px;font-weight:800;color:var(--info);margin-bottom:6px">🗄️ SQLite — agentis.db</div>
         <div style="font-size:11px;color:var(--muted);line-height:1.8">
           runtimes · tools · policies<br>
           deployment_requests · audit_log<br>
@@ -620,7 +620,7 @@
       <div style="font-size:22px;margin-bottom:8px">📄</div>
       <div style="font-weight:800;color:var(--text-strong);margin-bottom:6px">OpenAPI Auto-MCP (GitLab / Jira / własne API)</div>
       <div class="muted" style="font-size:13px;line-height:1.7">
-        Masz serwis z <code>openapi.json</code> (np. GitLab CE, Jira, własne FastAPI). Kreator zaawansowany → silnik <b>OpenAPI Spec</b> → wpisz URL → platforma automatycznie tworzy tool dla każdego endpointu. AI może od razu pytać o zasoby — zero ręcznej konfiguracji tools.
+        Masz serwis z <code>openapi.json</code> (np. GitLab CE, Jira, własne FastAPI). Kreator zaawansowany → typ wykonywania <b>OpenAPI Spec</b> → wpisz URL → platforma automatycznie tworzy tool dla każdego endpointu. AI może od razu pytać o zasoby — zero ręcznej konfiguracji tools.
       </div>
     </div>
   </div>
@@ -680,7 +680,7 @@
         ✅ Deploy / stop / restart<br>
         ❌ Package Generator<br>
         ❌ Image Builder<br>
-        ❌ Silniki / Typy środowisk
+        ❌ Typy wykonywania / Typy środowisk
       </div>
     </div>
     <div class="role-card" style="background:var(--purple-bg);border:1px solid var(--purple-border)">
@@ -689,7 +689,7 @@
         ✅ Pełny dostęp<br>
         ✅ Package Generator<br>
         ✅ Runtime Image Builder<br>
-        ✅ Silniki / Typy środowisk<br>
+        ✅ Typy wykonywania / Typy środowisk<br>
         ✅ Panel użytkowników<br>
         ✅ Akceptacja rejestracji
       </div>
@@ -705,7 +705,7 @@
   <h2>🐳 Środowiska wykonania (obrazy Docker)</h2>
   <div class="doc-grid2">
     <div class="doc-card">
-      <h3>🐚 mcp-runtime-shell:latest</h3>
+      <h3>🐚 agentis-runtime-shell:latest</h3>
       <div class="muted" style="font-size:13px;line-height:1.8">
         Baza: <code>ubi9/python-312-minimal</code> (RHEL 9)<br>
         Zawiera: <code>oc</code> <code>kubectl</code> <code>curl</code> <code>jq</code> <code>bash</code> <code>grep</code> <code>sed</code> <code>awk</code><br>
@@ -713,7 +713,7 @@
       </div>
     </div>
     <div class="doc-card">
-      <h3>🌐 mcp-runtime-http-gateway:latest</h3>
+      <h3>🌐 agentis-runtime-http-gateway:latest</h3>
       <div class="muted" style="font-size:13px;line-height:1.8">
         Baza: <code>ubi9/python-312-minimal</code> (RHEL 9)<br>
         Zawiera: runtime HTTP do wywoływania REST API<br>
@@ -721,17 +721,17 @@
       </div>
     </div>
     <div class="doc-card" style="background:var(--success-bg);border-color:var(--success-border)">
-      <h3 style="color:var(--success)">📄 mcp-runtime-openapi:latest</h3>
+      <h3 style="color:var(--success)">📄 agentis-runtime-openapi:latest</h3>
       <div class="muted" style="font-size:13px;line-height:1.8">
         Baza: <code>ubi9/python-312-minimal</code> (RHEL 9)<br>
         Zawiera: <code>fastmcp</code>, <code>httpx</code>, <code>uvicorn</code> — auto-MCP z OpenAPI spec<br>
-        Użyj gdy: silnik OpenAPI w Kreatorze zaawansowanym — podajesz URL serwisu i dostajesz tools automatycznie
+        Użyj gdy: typ wykonywania OpenAPI w Kreatorze zaawansowanym — podajesz URL serwisu i dostajesz tools automatycznie
       </div>
     </div>
     <div class="doc-card" style="grid-column:1/-1;background:var(--warning-bg);border-color:var(--warning-border)">
       <h3 style="color:var(--warning)">🛠️ Własny obraz (Runtime Image Builder)</h3>
       <div class="muted" style="font-size:13px;line-height:1.8">
-        Potrzebujesz <code>psql</code>, <code>terraform</code>, <code>awscli</code> lub innych narzędzi? Idź do zakładki <b><a href="/runtime-images">Budowanie obrazów</a></b> lub do <b>Szybki start → Komenda → Własne narzędzia</b>.<br>
+        Potrzebujesz <code>psql</code>, <code>terraform</code>, <code>awscli</code> lub innych narzędzi? Idź do zakładki <b><a href="/runtime-images">Obrazy</a></b> lub do <b>Szybki start → Komenda → Własne narzędzia</b>.<br>
         Wybierasz obraz bazowy i wpisujesz pakiety do doinstalowania (np. <code>postgresql</code>) → platforma buduje obraz (~2-5 min) → nowy obraz dostępny jako opcja przy tworzeniu serwera.
       </div>
     </div>

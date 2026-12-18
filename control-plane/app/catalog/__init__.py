@@ -4,7 +4,7 @@ packages/*.json  — built-in Tool Packages (same format as the repo-level templ
                    seeded in filename order.
 runtimes/*.json  — example runtimes created on first start (runtime row + tools + policy).
 
-Extra presets are loaded from MCP_PLATFORM_TEMPLATES_DIR (default: <repo>/templates). That
+Extra presets are loaded from AGENTIS_TEMPLATES_DIR (default: <repo>/templates). That
 directory is not part of the image — compose bind-mounts it, K8s uses a ConfigMap.
 """
 import json
@@ -23,7 +23,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 def _templates_dir() -> Path:
     return Path(
-        os.getenv("MCP_PLATFORM_TEMPLATES_DIR")
+        os.getenv("AGENTIS_TEMPLATES_DIR")
         or Path(__file__).resolve().parent.parent.parent.parent / "templates"
     )
 

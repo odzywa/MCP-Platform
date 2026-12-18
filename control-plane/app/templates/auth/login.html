@@ -1,9 +1,13 @@
 {% extends "auth_base.html" %}
 {% block content %}
     {% if error %}<div class="auth-err">{{ error }}</div>{% endif %}
+    {% if oidc_label %}
+    <a class="auth-btn" href="/login/oidc?next={{ quote(next) }}" style="display:block;text-align:center;text-decoration:none;margin-bottom:14px">Zaloguj przez {{ oidc_label }} →</a>
+    <div class="auth-link" style="margin:0 0 14px">lub kontem {% if ldap_enabled %}domenowym (LDAP) albo {% endif %}lokalnym</div>
+    {% endif %}
     <form method="post" action="/login">
       <input type="hidden" name="next" value="{{ next }}">
-      <div class="auth-field"><label>Login</label><input name="username" autofocus placeholder="admin"></div>
+      <div class="auth-field"><label>Login{% if ldap_enabled %} (domenowy lub lokalny){% endif %}</label><input name="username" {% if not oidc_label %}autofocus {% endif %}placeholder="admin"></div>
       <div class="auth-field"><label>Hasło</label><input type="password" name="password" placeholder="••••••••"></div>
       <button class="auth-btn">Zaloguj się →</button>
     </form>

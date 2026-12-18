@@ -1,13 +1,13 @@
 {
   "id": "platform-manager",
-  "name": "MCP Platform Manager",
+  "name": "Agentis Manager",
   "description": "Meta-MCP: AI tworzy i zarządza serwerami MCP na platformie. Czyta instrukcje, generuje paczki, deployuje — wszystko automatycznie.",
   "category": "other",
   "risk_level": "high",
   "source": "builtin",
   "runtime_class": {
     "name": "shell-readwrite",
-    "runtime_image": "mcp-runtime-shell:latest",
+    "runtime_image": "agentis-runtime-shell:latest",
     "allowed_execution_types": ["shell"],
     "security_profile": "restricted"
   },

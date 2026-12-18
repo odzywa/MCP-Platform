@@ -19,7 +19,9 @@ from ..services import (
     create_runtime_adapter_binding,
     enqueue_runtime_action,
     extract_schema_values,
+    runtime_backup,
     runtime_payload,
+    BACKUP_FORMAT_VERSION,
     safe_return_to,
     validate_runtime_class_adapter,
     write_runtime_config,
@@ -29,6 +31,8 @@ from ..web import render_page
 
 
 router = APIRouter()
+
+_SECRET_MASK = "********"
 
 
 @router.get("/runtimes", response_class=HTMLResponse)
@@ -64,7 +68,8 @@ def runtimes_page(status: str = "all") -> str:
         "view_runtime": "👁️", "action_failed": "❌", "clone_runtime": "🔁",
     }
 
-    return render_page('runtimes', 'pages/runtimes.html', _action_icons_card=_action_icons_card, all_runtimes=all_runtimes, audit_by_rid=audit_by_rid, problem_count=problem_count, running_count=running_count, runtimes=runtimes, status=status)
+    _is_admin = ((current_user.get() or {}).get("role") == "admin")
+    return render_page('runtimes', 'pages/runtimes.html', _action_icons_card=_action_icons_card, _is_admin=_is_admin, all_runtimes=all_runtimes, audit_by_rid=audit_by_rid, problem_count=problem_count, running_count=running_count, runtimes=runtimes, status=status)
 
 
 @router.get("/runtimes/{runtime_id}", response_class=HTMLResponse)
@@ -94,6 +99,12 @@ def runtime_detail(runtime_id: str, request: Request, welcome: str = "", tool_ad
     # Tool config preview for dry-run mode
     _cu = current_user.get()
     _is_admin = (_cu or {}).get("role") == "admin"
+    # read_only nie dostaje sekretów nawet w HTML (data-secret): token MCP pozwoliłby mu wołać narzędzia.
+    if (_cu or {}).get("role") == "read_only":
+        _env_vars = {name: _SECRET_MASK for name in _env_vars}
+        credentials = [{**c, "value": _SECRET_MASK} for c in credentials]
+        if payload.get("mcp_auth_token"):
+            payload = {**payload, "mcp_auth_token": _SECRET_MASK}
     # Audit: kto otworzył stronę serwera
     _actor = (_cu or {}).get("username") or "anonymous"
     store.audit(_actor, "view_runtime", "runtime", runtime_id, {"name": payload.get("name", runtime_id)})
@@ -494,6 +505,52 @@ async def update_shell_policy(runtime_id: str, request: Request):
     return RedirectResponse(f"/runtimes/{runtime_id}", status_code=303)
 
 
+@router.post("/api/runtimes/{runtime_id}/resources")
+async def update_resources(runtime_id: str, request: Request):
+    """Set per-runtime container limits (RAM / CPU / tmpfs size). Empty field = keep baseline."""
+    if not store.one(sql.SELECT_RUNTIME_ID_EXISTS, (runtime_id,)):
+        raise HTTPException(status_code=404, detail="Runtime not found")
+    form = await request.form()
+    resources: dict[str, Any] = {}
+
+    mem = str(form.get("mem_limit") or "").strip()
+    if mem:
+        if not re.fullmatch(r"\d+[bkmgBKMG]?", mem):
+            raise HTTPException(status_code=400, detail="mem_limit: użyj np. 2g, 512m lub liczby bajtów")
+        resources["mem_limit"] = mem
+
+    tmpfs = str(form.get("tmpfs_size") or "").strip()
+    if tmpfs:
+        if not re.fullmatch(r"\d+[bkmgBKMG]?", tmpfs):
+            raise HTTPException(status_code=400, detail="tmpfs_size: użyj np. 512m lub 1g")
+        resources["tmpfs_size"] = tmpfs
+
+    cpus_raw = str(form.get("cpus") or "").strip()
+    if cpus_raw:
+        try:
+            cpus = float(cpus_raw)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="cpus: podaj liczbę, np. 2 lub 1.5")
+        if not 0 < cpus <= 64:
+            raise HTTPException(status_code=400, detail="cpus: dozwolony zakres 0–64")
+        resources["cpus"] = cpus
+
+    store.execute(
+        "UPDATE runtimes SET resources_json = ?, updated_at = ? WHERE id = ?",
+        (json.dumps(resources), store.now_iso(), runtime_id),
+    )
+    store.audit("admin", "update_resources", "runtime", runtime_id, resources)
+    store.log(runtime_id, f"Resource limits updated: {resources or 'baseline'}")
+    # Limits apply only when the container is (re)created — regenerate config + redeploy.
+    try:
+        write_runtime_config(runtime_id)
+        if store.one("SELECT 1 FROM runtimes WHERE id = ? AND status = 'running'", (runtime_id,)):
+            enqueue_runtime_action(runtime_id, "redeploy")
+    except Exception:
+        pass
+    return RedirectResponse(f"/runtimes/{runtime_id}", status_code=303)
+
+
 @router.post("/api/runtimes/{runtime_id}/generate-mcp-token")
 async def generate_mcp_token(runtime_id: str, request: Request):
     """Generate (or rotate) the Bearer token that MCP clients must present."""
@@ -569,28 +626,6 @@ async def rebuild_redeploy_runtime(runtime_id: str, request: Request):
     config_path = write_runtime_config(runtime_id)
     store.audit("admin", "config_written", "runtime", runtime_id, {"config_path": config_path})
     enqueue_runtime_action(runtime_id, "rebuild_redeploy")
-    return RedirectResponse(return_to, status_code=303)
-
-
-@router.post("/api/runtimes/{runtime_id}/{action}")
-async def runtime_action(runtime_id: str, action: str, request: Request):
-    # Delegate to specific handlers that FastAPI can't resolve before this generic route
-    if action == "clone":
-        return await clone_runtime(runtime_id, request)
-    if action == "test-tool":
-        return await test_tool(runtime_id, request)
-    allowed = {"start", "stop", "restart", "delete", "health", "logs", "reload"}
-    if action not in allowed:
-        raise HTTPException(status_code=404, detail="Unknown lifecycle action")
-    form = await request.form()
-    return_to = safe_return_to(str(form.get("return_to") or ""), f"/runtimes/{runtime_id}")
-    if action == "reload":
-        write_runtime_config(runtime_id)
-    enqueue_runtime_action(runtime_id, action)
-    if action == "delete":
-        return RedirectResponse("/runtimes", status_code=303)
-    if action == "logs":
-        return RedirectResponse(f"/runtimes/{runtime_id}#runtime-logs", status_code=303)
     return RedirectResponse(return_to, status_code=303)
 
 
@@ -706,6 +741,43 @@ def export_runtime_as_package(runtime_id: str):
     resp = _JSONResponse(package)
     resp.headers["Content-Disposition"] = f'attachment; filename="{payload["id"]}-package.json"'
     return resp
+
+
+def _secrets_requested(request: Request) -> bool:
+    """Admins may ask for raw secret values in a backup via ?secrets=1; everyone else gets masks."""
+    want = str(request.query_params.get("secrets") or "").lower() in {"1", "true", "yes"}
+    is_admin = ((current_user.get() or {}).get("role") == "admin")
+    return want and is_admin
+
+
+def _backup_response(data: dict, base_filename: str, request: Request):
+    """Serialize a backup dict as JSON (default) or YAML (?format=yaml|yml) for download."""
+    fmt = str(request.query_params.get("format") or "json").lower()
+    if fmt in {"yaml", "yml"}:
+        import yaml
+        body = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
+        from fastapi.responses import Response
+        resp = Response(body, media_type="application/x-yaml")
+        resp.headers["Content-Disposition"] = f'attachment; filename="{base_filename}.yaml"'
+        return resp
+    resp = JSONResponse(data)
+    resp.headers["Content-Disposition"] = f'attachment; filename="{base_filename}.json"'
+    return resp
+
+
+@router.get("/api/runtimes/{runtime_id}/export-backup")
+def export_runtime_backup(runtime_id: str, request: Request):
+    """Full, re-importable backup of a single runtime (IaC). ?format=yaml for YAML."""
+    include_secrets = _secrets_requested(request)
+    backup = {
+        "kind": "agentis/runtime-backup",
+        "format_version": BACKUP_FORMAT_VERSION,
+        "exported_at": store.now_iso(),
+        **runtime_backup(runtime_id, include_secrets=include_secrets),
+    }
+    actor = (current_user.get() or {}).get("username") or "anonymous"
+    store.audit(actor, "export_runtime_backup", "runtime", runtime_id, {"secrets": include_secrets})
+    return _backup_response(backup, f"{runtime_id}-backup", request)
 
 
 @router.post("/api/runtimes/{runtime_id}/test-tool")
@@ -829,9 +901,9 @@ def export_openwebui_tool(runtime_id: str):
     tool_ids_comment = ", ".join(t["name"] for t in tools)
     py = f'''"""
 title: {rname}
-author: mcp-platform
+author: agentis
 version: 1.0.0
-description: {rname} — wygenerowany przez MCP Platform. Narzędzia: {tool_ids_comment}
+description: {rname} — wygenerowany przez Agentis. Narzędzia: {tool_ids_comment}
 """
 import json
 import requests
@@ -861,17 +933,44 @@ _RUNTIME_API_HIDDEN_FIELDS = ("mcp_auth_token",)
 @router.get("/api/runtimes")
 def list_runtimes():
     # SELECT * zawiera mcp_auth_token — platform-manager podaje tę listę wprost modelowi.
+    from .agent_platform import agent_can_see
+
     return [
         {k: v for k, v in row.items() if k not in _RUNTIME_API_HIDDEN_FIELDS}
         for row in store.rows(sql.SELECT_RUNTIMES_ACTIVE)
+        if agent_can_see(row)
     ]
+
+
+@router.get("/api/runtimes/export-backup")
+def export_all_runtimes_backup(request: Request):
+    """Full backup of every active runtime as one bundle (IaC). Registered before
+    the {runtime_id} route so 'export-backup' is not read as a runtime id."""
+    include_secrets = _secrets_requested(request)
+    rows = store.rows(sql.SELECT_RUNTIMES_ACTIVE)
+    bundle = {
+        "kind": "agentis/runtime-backup-bundle",
+        "format_version": BACKUP_FORMAT_VERSION,
+        "exported_at": store.now_iso(),
+        "secrets_included": include_secrets,
+        "count": len(rows),
+        "runtimes": [runtime_backup(row["id"], include_secrets=include_secrets) for row in rows],
+    }
+    actor = (current_user.get() or {}).get("username") or "anonymous"
+    store.audit(actor, "export_runtimes_backup", "runtime", "*", {"count": len(rows), "secrets": include_secrets})
+    stamp = store.now_iso()[:10]
+    return _backup_response(bundle, f"agentis-backup-{stamp}", request)
 
 
 @router.get("/api/runtimes/{runtime_id}")
 def get_runtime(runtime_id: str):
     # Token MCP jest poświadczeniem do wywoływania serwera — nie wychodzi przez
     # JSON API. W UI pokazuje go dedykowana sekcja na stronie runtime'u.
+    from .agent_platform import agent_can_see
+
     payload = runtime_payload(runtime_id)
+    if not agent_can_see(payload):
+        raise HTTPException(status_code=404, detail="Runtime not found")
     return {k: v for k, v in payload.items() if k not in _RUNTIME_API_HIDDEN_FIELDS}
 
 
@@ -955,3 +1054,21 @@ async def record_tool_call(request: Request):
     if not result_ok:
         _dispatch_webhooks("tool_error", runtime_id, {"tool": tool_name, "result": data.get("result")})
     return {"ok": True}
+
+
+# Must stay the last route of this file: it would shadow any POST /api/runtimes/<id>/<name> below it.
+@router.post("/api/runtimes/{runtime_id}/{action}")
+async def runtime_action(runtime_id: str, action: str, request: Request):
+    allowed = {"start", "stop", "restart", "delete", "health", "logs", "reload"}
+    if action not in allowed:
+        raise HTTPException(status_code=404, detail="Unknown lifecycle action")
+    form = await request.form()
+    return_to = safe_return_to(str(form.get("return_to") or ""), f"/runtimes/{runtime_id}")
+    if action == "reload":
+        write_runtime_config(runtime_id)
+    enqueue_runtime_action(runtime_id, action)
+    if action == "delete":
+        return RedirectResponse("/runtimes", status_code=303)
+    if action == "logs":
+        return RedirectResponse(f"/runtimes/{runtime_id}#runtime-logs", status_code=303)
+    return RedirectResponse(return_to, status_code=303)

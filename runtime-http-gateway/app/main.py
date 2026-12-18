@@ -17,8 +17,8 @@ from jsonschema import validate, ValidationError as JsonSchemaValidationError
 
 
 CONFIG_DIR = Path(os.getenv("RUNTIME_CONFIG_DIR", "/config"))
-CALLBACK_URL = os.getenv("MCP_PLATFORM_CALLBACK_URL", "")
-RUNTIME_ID = os.getenv("MCP_RUNTIME_ID", "")
+CALLBACK_URL = os.getenv("AGENTIS_CALLBACK_URL", "")
+RUNTIME_ID = os.getenv("AGENTIS_RUNTIME_ID", "")
 app = FastAPI(title="Generic MCP Runtime HTTP Gateway", version="0.1.0")
 
 
@@ -434,6 +434,8 @@ async def rest_tool_mcp_alias(tool_name: str, request: Request) -> JSONResponse:
 def _policy_check(tool: dict[str, Any], arguments: dict[str, Any]) -> str | None:
     tool_security = tool.get("security") or {}
     tool_mode = tool_security.get("mode") or tool.get("mode", "read-only")
+    if tool_mode == "read-write":  # Quick Start mode; it writes, so write policies apply
+        tool_mode = "write"
     if policy.get("require_read_only") and tool_mode != "read-only":
         return "policy: only read-only tools are permitted"
     if policy.get("block_write_tools") and tool_mode == "write":

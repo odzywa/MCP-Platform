@@ -11,8 +11,16 @@ import docker
 from drivers.docker_driver import DeploySpec, DockerDeploymentDriver
 
 
-DB_PATH = os.getenv("MCP_PLATFORM_DB", "/data/mcp_platform.db")
-CALLBACK_URL = os.getenv("MCP_PLATFORM_CALLBACK_URL", "http://mcp-platform:8080")
+DB_PATH = os.getenv("AGENTIS_DB", "/data/agentis.db")
+CALLBACK_URL = os.getenv("AGENTIS_CALLBACK_URL", "http://agentis:8080")
+
+
+def internal_token() -> str:
+    """Token created by the control plane on the shared data volume."""
+    try:
+        return (Path(DB_PATH).parent / ".internal-token").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
 
 
 def dispatch_event(event: str, runtime_id: str, details: dict) -> None:
@@ -23,19 +31,20 @@ def dispatch_event(event: str, runtime_id: str, details: dict) -> None:
             req = urllib.request.Request(
                 f"{CALLBACK_URL}/api/webhook-event",
                 data=payload,
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", "X-Internal-Token": internal_token()},
                 method="POST",
             )
             urllib.request.urlopen(req, timeout=4)
         except Exception:
             pass
     threading.Thread(target=_fire, daemon=True).start()
-BUILD_CONTEXT_ROOT = Path(os.getenv("MCP_RUNTIME_BUILD_CONTEXT_ROOT", "/workspace"))
+BUILD_CONTEXT_ROOT = Path(os.getenv("AGENTIS_RUNTIME_BUILD_CONTEXT_ROOT", "/workspace"))
 IMAGE_BUILD_CONTEXTS = {
-    "mcp-runtime-http-gateway:latest": BUILD_CONTEXT_ROOT / "runtime-http-gateway",
-    "mcp-generic-runtime:latest": BUILD_CONTEXT_ROOT / "runtime-generic",
-    "mcp-runtime-shell:latest": BUILD_CONTEXT_ROOT / "runtime-shell",
-    "mcp-runtime-openapi:latest": BUILD_CONTEXT_ROOT / "runtime-openapi",
+    "agentis-runtime-http-gateway:latest": BUILD_CONTEXT_ROOT / "runtime-http-gateway",
+    "agentis-generic-runtime:latest": BUILD_CONTEXT_ROOT / "runtime-generic",
+    "agentis-runtime-shell:latest": BUILD_CONTEXT_ROOT / "runtime-shell",
+    "agentis-runtime-openapi:latest": BUILD_CONTEXT_ROOT / "runtime-openapi",
+    "agentis-runtime-mcp-proxy:latest": BUILD_CONTEXT_ROOT / "runtime-mcp-proxy",
 }
 
 
@@ -69,6 +78,32 @@ def log(conn: sqlite3.Connection, runtime_id: str, message: str, level: str = "i
     )
 
 
+def resource_overrides(config_mount: str | None) -> dict:
+    """Optional per-runtime resource limits from <config>/resources.json.
+
+    Keys (all optional): mem_limit ("2g"), cpus (2 or 2.0), tmpfs_size ("512m").
+    They land in DeploySpec.security_context, which the driver merges over the
+    hardened baseline — absent file means the baseline limits stay in force.
+    """
+    if not config_mount:
+        return {}
+    path = Path(config_mount) / "resources.json"
+    if not path.exists():
+        return {}
+    try:
+        res = json.loads(path.read_text(encoding="utf-8")) or {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+    overrides: dict = {}
+    if res.get("mem_limit"):
+        overrides["mem_limit"] = str(res["mem_limit"])
+    if res.get("cpus"):
+        overrides["nano_cpus"] = int(float(res["cpus"]) * 1_000_000_000)
+    if res.get("tmpfs_size"):
+        overrides["tmpfs"] = {"/tmp": f"rw,noexec,nosuid,size={res['tmpfs_size']}"}
+    return overrides
+
+
 def build_deploy_spec(runtime: sqlite3.Row) -> DeploySpec:
     return DeploySpec(
         server_id=runtime["id"],
@@ -76,6 +111,7 @@ def build_deploy_spec(runtime: sqlite3.Row) -> DeploySpec:
         runtime_class=runtime["runtime_class"],
         runtime_image=runtime["image"],
         config_mount=runtime["config_path"],
+        security_context=resource_overrides(runtime["config_path"]),
     )
 
 
@@ -92,6 +128,7 @@ def run_action(driver: DockerDeploymentDriver, conn: sqlite3.Connection, request
         if not config_path or not Path(config_path).exists():
             raise RuntimeError(f"config path missing or not found: {config_path}")
         log(conn, runtime_id, f"Deploying runtime container from {config_path}")
+        conn.commit()  # no open write transaction during Docker calls: it would lock the control plane out
         status = driver.apply(build_deploy_spec(runtime))
         conn.execute(
             "UPDATE runtimes SET status = ?, endpoint_url = ?, container_name = ?, last_error = NULL, updated_at = ? WHERE id = ?",
@@ -108,8 +145,10 @@ def run_action(driver: DockerDeploymentDriver, conn: sqlite3.Connection, request
         if not context_path.exists():
             raise RuntimeError(f"build context missing for {image}: {context_path}")
         log(conn, runtime_id, f"Building runtime image {image}")
+        conn.commit()
         driver.build_image(context_path, image)
         log(conn, runtime_id, f"Image rebuilt: {image}")
+        conn.commit()
         config_path = runtime["config_path"]
         if not config_path or not Path(config_path).exists():
             raise RuntimeError(f"config path missing: {config_path}")
@@ -192,9 +231,45 @@ def run_image_build(driver: DockerDeploymentDriver, conn: sqlite3.Connection, re
     if not context_path.exists():
         raise RuntimeError(f"build context missing: {context_path}")
     log(conn, build_id, f"Building runtime image {image} from {context_path}")
+    conn.commit()
     driver.build_image(context_path, image)
     log(conn, build_id, f"Runtime image built: {image}")
     audit_json(conn, "build_runtime_image", build_id, {"image": image, "context": str(context_path)})
+
+
+def drop_class_of_failed_build(conn: sqlite3.Connection, request: sqlite3.Row) -> None:
+    """A runtime class created for an image that never got built would only offer a broken deploy."""
+    image = request["image"]
+    if conn.execute(
+        "SELECT 1 FROM runtime_image_builds WHERE image = ? AND status = 'done' "
+        "UNION SELECT 1 FROM runtimes WHERE image = ? AND status != 'deleted'",
+        (image, image),
+    ).fetchone():
+        return
+    conn.execute(
+        "DELETE FROM runtime_classes WHERE name = ? AND runtime_image = ? AND description LIKE 'Custom runtime image built%'",
+        (request["runtime_class"], image),
+    )
+
+
+def remove_deleted_builds(driver: DockerDeploymentDriver, conn: sqlite3.Connection) -> None:
+    builds = conn.execute("SELECT * FROM runtime_image_builds WHERE status = 'deleting'").fetchall()
+    for build in builds:
+        conn.commit()
+        try:
+            shared = conn.execute(
+                "SELECT 1 FROM runtime_image_builds WHERE image = ? AND id != ? AND status != 'deleting'",
+                (build["image"], build["id"]),
+            ).fetchone()
+            if not shared:
+                driver.remove_image(build["image"])
+            conn.execute("DELETE FROM runtime_image_builds WHERE id = ?", (build["id"],))
+            audit_json(conn, "remove_runtime_image", build["id"], {"image": build["image"]})
+        except Exception as exc:
+            conn.execute(
+                "UPDATE runtime_image_builds SET status = ?, error = ?, updated_at = ? WHERE id = ?",
+                ("failed", f"image removal failed: {exc}", now_sql(), build["id"]),
+            )
 
 
 def sync_runtime_statuses(driver: DockerDeploymentDriver, conn: sqlite3.Connection) -> None:
@@ -277,7 +352,9 @@ def loop() -> None:
                         )
                         log(conn, build_id, f"Image build failed: {exc}", "error")
                         audit(conn, "build_failed", build_id, json.dumps({"error": str(exc)}))
+                        drop_class_of_failed_build(conn, image_build)
 
+                remove_deleted_builds(driver, conn)
                 conn.commit()
         except Exception:
             time.sleep(5)

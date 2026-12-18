@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Agentis">
+  <defs>
+    <linearGradient id="agentis-top" x1="8" y1="8" x2="56" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6ab0ff"/>
+      <stop offset="1" stop-color="#2f7ff0"/>
+    </linearGradient>
+  </defs>
+  <!-- bottom layer (most faded) -->
+  <path d="M32 40 L56 52 L32 64 L8 52 Z" fill="#2f7ff0" opacity="0.30"/>
+  <!-- middle layer -->
+  <path d="M32 28 L56 40 L32 52 L8 40 Z" fill="#2f7ff0" opacity="0.60"/>
+  <!-- top layer (bright) -->
+  <path d="M32 6 L56 18 L32 30 L8 18 Z" fill="url(#agentis-top)"/>
+</svg>

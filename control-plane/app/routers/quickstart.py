@@ -23,6 +23,7 @@ from ..services import (
     enqueue_runtime_action,
     extract_schema_values,
     install_tool_package,
+    save_env_credentials,
     validate_runtime_class_adapter,
     write_runtime_config,
 )
@@ -48,16 +49,17 @@ def quick_start_page(error: str = "") -> str:
             packages.append(_p)
     # Available base images: built-in + previously built
     _builtin_images = [
-        ("mcp-runtime-shell:latest", "mcp-runtime-shell:latest — standardowy UBI9 (oc, kubectl, curl, jq) [zalecane]"),
-        ("mcp-runtime-http-gateway:latest", "mcp-runtime-http-gateway:latest — HTTP gateway"),
-        ("mcp-runtime-openapi:latest", "mcp-runtime-openapi:latest — auto-MCP z OpenAPI spec (FastMCP)"),
+        ("agentis-runtime-shell:latest", "agentis-runtime-shell:latest — standardowy UBI9 (oc, kubectl, curl, jq) [zalecane]"),
+        ("agentis-runtime-http-gateway:latest", "agentis-runtime-http-gateway:latest — HTTP gateway"),
+        ("agentis-runtime-openapi:latest", "agentis-runtime-openapi:latest — auto-MCP z OpenAPI spec (FastMCP)"),
+        ("agentis-runtime-mcp-proxy:latest", "agentis-runtime-mcp-proxy:latest — proxy z polityką przed zewnętrznym MCP"),
         ("registry.access.redhat.com/ubi9/python-312-minimal", "ubi9/python-312-minimal — czysty Python 3.12 / RHEL 9"),
         ("python:3.12-slim", "python:3.12-slim — czysty Python/Debian"),
         ("python:3.11-slim", "python:3.11-slim — Python 3.11 Debian"),
         ("debian:bookworm-slim", "debian:bookworm-slim — czysty Debian"),
     ]
     _built_images = store.rows(
-        "SELECT DISTINCT runtime_image FROM runtime_classes WHERE runtime_image != '' AND runtime_image NOT LIKE 'mcp-runtime-http-gateway%' AND runtime_image NOT LIKE 'mcp-runtime-shell:latest' ORDER BY runtime_image"
+        "SELECT DISTINCT runtime_image FROM runtime_classes WHERE runtime_image != '' AND runtime_image NOT LIKE 'agentis-runtime-http-gateway%' AND runtime_image NOT LIKE 'agentis-runtime-shell:latest' ORDER BY runtime_image"
     )
     def _tool_cmd(t: dict) -> str:
         # package_json uses 'config', deployed tools use 'execution'
@@ -116,19 +118,10 @@ async def quick_start_create(request: Request):
             break
         _i += 1
 
-    def _save_env(runtime_id: str) -> None:
-        if not _qs_env:
-            return
-        _ep = store.CONFIG_ROOT / runtime_id / "runtime-env.json"
-        _ep.parent.mkdir(parents=True, exist_ok=True)
-        _existing: dict[str, str] = {}
-        if _ep.exists():
-            try:
-                _existing = json.loads(_ep.read_text(encoding="utf-8")).get("env") or {}
-            except Exception:
-                pass
-        _existing.update(_qs_env)
-        _ep.write_text(json.dumps({"env": _existing}, indent=2), encoding="utf-8")
+    def _deploy_with_env(runtime_id: str) -> None:
+        save_env_credentials(runtime_id, _qs_env)
+        write_runtime_config(runtime_id)
+        enqueue_runtime_action(runtime_id, "deploy")
 
     # Read policy fields from form
     def _qs_policy(form: Any, timeout_default: int = 30, response_kb_default: int = 5120) -> dict[str, Any]:
@@ -167,7 +160,7 @@ async def quick_start_create(request: Request):
                 "description": f"REST API tool — {url}",
                 "category": "http",
                 "risk_level": "low",
-                "runtime_class": {"name": "http-gateway", "runtime_image": "mcp-runtime-http-gateway:latest",
+                "runtime_class": {"name": "http-gateway", "runtime_image": "agentis-runtime-http-gateway:latest",
                                   "allowed_execution_types": ["http_request"], "risk_level": "low", "security_profile": "restricted"},
                 "adapters": [{"name": "http_request", "adapter_type": "http", "implemented": True, "enabled": True, "risk_level": "low", "mode": tool_mode}],
                 "policy": pol,
@@ -176,8 +169,8 @@ async def quick_start_create(request: Request):
                            "input_schema": {"type": "object", "properties": {param: {"type": "string", "description": "Zapytanie do API"}}, "required": [param]}}],
             }
             pkg_id = install_tool_package(package, source="quick-start")
-            runtime_id = create_runtime_from_package(pkg_id, name, deploy=True)
-            _save_env(runtime_id)
+            runtime_id = create_runtime_from_package(pkg_id, name, deploy=False)
+            _deploy_with_env(runtime_id)
 
         elif type_ == "shell":
             cmd_raw = str(form.get("cmd") or "").strip()
@@ -209,6 +202,8 @@ async def quick_start_create(request: Request):
                 pol["allowed_command_prefixes"] = [allowed_prefix]
             if blocked_prefixes:
                 pol["blocked_command_prefixes"] = blocked_prefixes
+            if form.get("policy_require_approval"):
+                pol["require_approval_for"] = "auto"  # write/destructive tools wait for a human
 
             tool_mode = "read-only" if pol["require_read_only"] else "read-write"
             package = {
@@ -218,7 +213,7 @@ async def quick_start_create(request: Request):
                 "category": "other",
                 "risk_level": "low",
                 "runtime_class": {"name": str(form.get("shell_runtime_class") or "shell-readonly"),
-                                  "runtime_image": "mcp-runtime-shell:latest",
+                                  "runtime_image": "agentis-runtime-shell:latest",
                                   "allowed_execution_types": ["shell"], "risk_level": "low", "security_profile": "restricted"},
                 "adapters": [{"name": "shell", "adapter_type": "shell", "implemented": True, "enabled": True, "risk_level": "low", "mode": tool_mode}],
                 "policy": pol,
@@ -228,15 +223,15 @@ async def quick_start_create(request: Request):
                            "input_schema": {"type": "object", "properties": schema_props, "required": list(schema_props.keys())}}],
             }
             pkg_id = install_tool_package(package, source="quick-start")
-            runtime_id = create_runtime_from_package(pkg_id, name, deploy=True)
-            _save_env(runtime_id)
+            runtime_id = create_runtime_from_package(pkg_id, name, deploy=False)
+            _deploy_with_env(runtime_id)
 
         elif type_ == "package":
             pkg_id = str(form.get("package_id") or "").strip()
             if not pkg_id:
                 return RedirectResponse(f"/quick-start?error={quote('Wybierz zestaw z listy')}", status_code=303)
-            runtime_id = create_runtime_from_package(pkg_id, name, deploy=True)
-            _save_env(runtime_id)
+            runtime_id = create_runtime_from_package(pkg_id, name, deploy=False)
+            _deploy_with_env(runtime_id)
 
         elif type_ == "import":
             import_source = str(form.get("import_source") or "paste")
@@ -286,8 +281,8 @@ async def quick_start_create(request: Request):
             package["id"] = slug(package["name"]) + "-" + uuid.uuid4().hex[:6]
 
             pkg_id = install_tool_package(package, source="import")
-            runtime_id = create_runtime_from_package(pkg_id, package["name"], deploy=True)
-            _save_env(runtime_id)
+            runtime_id = create_runtime_from_package(pkg_id, package["name"], deploy=False)
+            _deploy_with_env(runtime_id)
 
         else:
             return RedirectResponse(f"/quick-start?error={quote('Wybierz typ serwera')}", status_code=303)
@@ -306,13 +301,13 @@ def create_page(error: str = "") -> str:
     runtime_classes = store.rows("SELECT name, runtime_image FROM runtime_classes WHERE enabled=1 ORDER BY name")
     # Available images for env picker
     _adv_builtin = [
-        ("mcp-runtime-shell:latest", "🐚 Standardowe — oc, kubectl, curl, jq (Python 3.12 UBI9) [zalecane]"),
-        ("mcp-runtime-http-gateway:latest", "🌐 HTTP Gateway — REST API calls"),
+        ("agentis-runtime-shell:latest", "🐚 Standardowe — oc, kubectl, curl, jq (Python 3.12 UBI9) [zalecane]"),
+        ("agentis-runtime-http-gateway:latest", "🌐 HTTP Gateway — REST API calls"),
         ("python:3.12-slim", "🐍 Python 3.12 czysty Debian"),
         ("debian:bookworm-slim", "📦 Debian czysty"),
     ]
     _adv_custom_images = store.rows(
-        "SELECT DISTINCT runtime_image FROM runtime_classes WHERE runtime_image != '' AND runtime_image NOT IN ('mcp-runtime-shell:latest','mcp-runtime-http-gateway:latest') ORDER BY runtime_image"
+        "SELECT DISTINCT runtime_image FROM runtime_classes WHERE runtime_image != '' AND runtime_image NOT IN ('agentis-runtime-shell:latest','agentis-runtime-http-gateway:latest') ORDER BY runtime_image"
     )
 
     return render_page('create', "pages/create.html", _adv_builtin=_adv_builtin, _adv_custom_images=_adv_custom_images, _can_shell=_can_shell, error=error, packages=packages, runtime_classes=runtime_classes)
@@ -371,6 +366,8 @@ async def create_runtime(request: Request):
         adv_policy["allowed_command_prefixes"] = [allowed_prefix]
     if blocked_prefixes:
         adv_policy["blocked_command_prefixes"] = blocked_prefixes
+    if form.get("policy_require_approval") == "1":
+        adv_policy["require_approval_for"] = "auto"  # only runtime-shell asks; other runtimes ignore it
 
     _cu = current_user.get()
     _role = (_cu or {}).get("role", "admin")
@@ -379,7 +376,7 @@ async def create_runtime(request: Request):
 
     if data.package_id:
         try:
-            runtime_id = create_runtime_from_package(data.package_id, data.name, deploy=deploy_after)
+            runtime_id = create_runtime_from_package(data.package_id, data.name, deploy=False)
         except HTTPException as exc:
             return RedirectResponse(f"/create?error={quote(str(exc.detail))}", status_code=303)
         # Override policy with advanced form values
@@ -387,10 +384,36 @@ async def create_runtime(request: Request):
             sql.UPSERT_POLICY_COMPACT,
             (runtime_id, json.dumps(adv_policy), store.now_iso()),
         )
+        if deploy_after:
+            write_runtime_config(runtime_id)
+            enqueue_runtime_action(runtime_id, "deploy")
         return RedirectResponse(f"/runtimes/{runtime_id}?welcome=1", status_code=303)
     runtime_class = store.one(sql.SELECT_RUNTIME_CLASS_ENABLED_BY_NAME, (data.runtime_class,))
     if not runtime_class:
         raise HTTPException(status_code=400, detail=f"Runtime class is not enabled: {data.runtime_class}")
+    # Everything that can be refused is checked first, so a refusal leaves no half-created runtime.
+    try:
+        extra_tools = json.loads(str(form.get("extra_tools_json") or "[]"))
+    except Exception:
+        extra_tools = []
+    extra_tools = [et for et in extra_tools if isinstance(et, dict)]
+    first_tool_body: dict[str, Any] = {}
+    try:
+        if data.first_tool_name and data.first_tool_url:
+            try:
+                first_tool_body = json.loads(str(form.get("first_tool_body_json") or "{}"))
+            except json.JSONDecodeError as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid first tool body JSON: {exc}") from exc
+            validate_runtime_class_adapter(data.runtime_class, "http_request")
+        if str(form.get("shell_cmd_adv") or "").strip():
+            validate_runtime_class_adapter(data.runtime_class, "shell")
+        for et in extra_tools:
+            if et.get("isShell") or et.get("cmd"):
+                validate_runtime_class_adapter(data.runtime_class, "shell")
+            elif et.get("url"):
+                validate_runtime_class_adapter(data.runtime_class, "http_request")
+    except HTTPException as exc:
+        return RedirectResponse(f"/create?error={quote(str(exc.detail))}", status_code=303)
     runtime_id = slug(data.name) + "-" + uuid.uuid4().hex[:6]
     now = store.now_iso()
     store.execute(
@@ -441,6 +464,7 @@ async def create_runtime(request: Request):
         "UPDATE runtimes SET config_path = ? WHERE id = ?",
         (str(config_dir), runtime_id),
     )
+    save_env_credentials(runtime_id, env_vars)
     for adapter_name in selected_adapters:
         adapter = store.one(sql.SELECT_ADAPTER_ENABLED_IMPLEMENTED, (adapter_name,))
         if not adapter:
@@ -450,15 +474,10 @@ async def create_runtime(request: Request):
         adapter_policy = extract_schema_values(form, f"adapter.{adapter_name}.policy", contract.get("policy_schema") or {})
         create_runtime_adapter_binding(runtime_id, adapter_name, config, adapter_policy)
     if data.first_tool_name and data.first_tool_url:
-        try:
-            body = json.loads(str(form.get("first_tool_body_json") or "{}"))
-        except json.JSONDecodeError as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid first tool body JSON: {exc}") from exc
-        validate_runtime_class_adapter(data.runtime_class, "http_request")
         config = {
             "method": data.first_tool_method.upper(),
             "url": data.first_tool_url,
-            "body": body,
+            "body": first_tool_body,
             "timeout_seconds": 30,
             "max_response_bytes": 5242880,
         }
@@ -507,13 +526,7 @@ async def create_runtime(request: Request):
         store.audit("admin", "add_initial_tool", "runtime", runtime_id, {"tool": shell_tool_name})
 
     # Extra tools from multi-tool step 3
-    try:
-        extra_tools = json.loads(str(form.get("extra_tools_json") or "[]"))
-    except Exception:
-        extra_tools = []
     for et in extra_tools:
-        if not isinstance(et, dict):
-            continue
         et_name = re.sub(r"[^a-z0-9_]", "_", str(et.get("name") or "tool").strip().lower()) or "tool"
         et_desc = str(et.get("desc") or et_name)
         if et.get("isShell") or et.get("cmd"):
@@ -598,11 +611,10 @@ async def create_runtime(request: Request):
             store.audit("admin", "create_tool_package", "tool_package", runtime_id, {"name": data.name})
 
     store.audit("admin", "create_runtime", "runtime", runtime_id, data.model_dump())
+    # Tools live in the DB until now — the artifacts have to be generated before the deploy.
+    write_runtime_config(runtime_id)
     if deploy_after:
-        store.execute(
-            "INSERT INTO deployment_requests(runtime_id, action, status, created_at, updated_at) VALUES(?,?,?,?,?)",
-            (runtime_id, "deploy", "pending", store.now_iso(), store.now_iso()),
-        )
+        enqueue_runtime_action(runtime_id, "deploy")
     return RedirectResponse(f"/runtimes/{runtime_id}?welcome=1", status_code=303)
 
 
@@ -626,16 +638,7 @@ async def auto_create_mcp(request: Request):
         return JSONResponse({"ok": False, "error": str(exc.detail)}, status_code=exc.status_code)
     except Exception as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
-    now = store.now_iso()
-    for key, value in credentials.items():
-        existing = store.one("SELECT id FROM runtime_credentials WHERE runtime_id = ? AND name = ? AND kind = 'env'", (runtime_id, key))
-        if existing:
-            store.execute("UPDATE runtime_credentials SET value = ?, updated_at = ? WHERE id = ?", (str(value), now, existing["id"]))
-        else:
-            store.execute(
-                "INSERT INTO runtime_credentials(runtime_id, kind, name, value, env_name, mount_path, enabled, created_at, updated_at) VALUES (?, 'env', ?, ?, '', '', 1, ?, ?)",
-                (runtime_id, str(key), str(value), now, now),
-            )
+    save_env_credentials(runtime_id, credentials)
     write_runtime_config(runtime_id)
     if auto_deploy:
         enqueue_runtime_action(runtime_id, "deploy")

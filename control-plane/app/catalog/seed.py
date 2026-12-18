@@ -21,7 +21,7 @@ def seed_platform_catalog() -> None:
             "name": "http_request",
             "description": "Execute schema-validated HTTP requests from the generic HTTP gateway runtime.",
             "adapter_type": "http",
-            "runtime_image": "mcp-runtime-http-gateway:latest",
+            "runtime_image": "agentis-runtime-http-gateway:latest",
             "enabled": 1,
             "implemented": 1,
             "risk_level": "low",
@@ -41,7 +41,7 @@ def seed_platform_catalog() -> None:
             "name": "shell",
             "description": "Adapter shell — wykonuje dozwolone komendy w izolowanych kontenerach runtime.",
             "adapter_type": "shell",
-            "runtime_image": "mcp-runtime-shell:latest",
+            "runtime_image": "agentis-runtime-shell:latest",
             "enabled": 1,
             "implemented": 1,
             "risk_level": "high",
@@ -52,7 +52,7 @@ def seed_platform_catalog() -> None:
             "name": "ssh",
             "description": "Adapter SSH — wykonuje komendy na zdalnych serwerach infrastruktury.",
             "adapter_type": "ssh",
-            "runtime_image": "mcp-generic-runtime:latest",
+            "runtime_image": "agentis-generic-runtime:latest",
             "enabled": 1,
             "implemented": 1,
             "risk_level": "high",
@@ -60,10 +60,29 @@ def seed_platform_catalog() -> None:
             "schema": adapter_contracts()["ssh"]["config_schema"],
         },
         {
+            "name": "mcp_proxy",
+            "description": "Proxy do istniejącego serwera MCP — wymusza politykę i zatwierdzanie przed przekazaniem wywołania w górę.",
+            "adapter_type": "mcp",
+            "runtime_image": "agentis-runtime-mcp-proxy:latest",
+            "enabled": 1,
+            "implemented": 1,
+            "risk_level": "medium",
+            "mode": "read-only",
+            "schema": {
+                "type": "object",
+                "required": ["upstream_url"],
+                "properties": {
+                    "upstream_url": {"type": "string", "description": "Adres /mcp zewnętrznego serwera MCP"},
+                    "auth_type": {"type": "string", "enum": ["none", "bearer"], "default": "none"},
+                    "auth_token": {"type": "string", "description": "Token (dla auth_type=bearer)"},
+                },
+            },
+        },
+        {
             "name": "python",
             "description": "Planowany adapter Python — izolowany sandbox do skryptów Python.",
             "adapter_type": "python",
-            "runtime_image": "mcp-runtime-python:latest",
+            "runtime_image": "agentis-runtime-python:latest",
             "enabled": 0,
             "implemented": 0,
             "risk_level": "medium",
@@ -74,7 +93,7 @@ def seed_platform_catalog() -> None:
             "name": "openshift",
             "description": "Planowany adapter OpenShift/Kubernetes — tylko odczyt zasobów klastra.",
             "adapter_type": "openshift",
-            "runtime_image": "mcp-runtime-openshift:latest",
+            "runtime_image": "agentis-runtime-openshift:latest",
             "enabled": 0,
             "implemented": 0,
             "risk_level": "medium",
@@ -85,7 +104,7 @@ def seed_platform_catalog() -> None:
             "name": "workflow",
             "description": "Planowany adapter workflow — łączenie wielu toolów w sekwencje.",
             "adapter_type": "workflow",
-            "runtime_image": "mcp-runtime-workflow:latest",
+            "runtime_image": "agentis-runtime-workflow:latest",
             "enabled": 0,
             "implemented": 0,
             "risk_level": "medium",
@@ -136,38 +155,25 @@ def seed_platform_catalog() -> None:
                     adapter["name"],
                 ),
             )
+    # Built-in classes: image, execution types and description are owned by the platform.
     for _rc_name, _rc_desc, _rc_image, _rc_types in [
-        ("shell-readonly",  "Shell runtime for CLI tools (curl, psql, oc, ping...)",   "mcp-runtime-shell:latest",        ["shell"]),
-        ("shell-readwrite", "Shell runtime — write mode allowed",                       "mcp-runtime-shell:latest",        ["shell"]),
-        ("openapi",         "Auto-MCP from OpenAPI spec via FastMCP.from_openapi()",    "mcp-runtime-openapi:latest",      ["http_request"]),
+        ("shell-readonly",  "Shell runtime for CLI tools (curl, psql, oc, ping...)",   "agentis-runtime-shell:latest",        ["shell"]),
+        ("shell-readwrite", "Shell runtime — write mode allowed",                       "agentis-runtime-shell:latest",        ["shell"]),
+        ("openapi",         "Auto-MCP from OpenAPI spec via FastMCP.from_openapi()",    "agentis-runtime-openapi:latest",      ["http_request"]),
+        ("http-gateway",    "Generic HTTP MCP runtime. Supports config-driven HTTP tools.", "agentis-runtime-http-gateway:latest", ["http_request"]),
+        ("mcp-proxy",       "Policy/approval proxy in front of an existing MCP server",  "agentis-runtime-mcp-proxy:latest",    ["mcp_proxy"]),
     ]:
         if not store.one(sql.SELECT_RUNTIME_CLASS_NAME_BY_NAME, (_rc_name,)):
             changed = True
             store.execute(
-                "INSERT INTO runtime_classes(name, description, runtime_image, allowed_execution_types_json, enabled, risk_level, security_profile, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                sql.INSERT_RUNTIME_CLASS,
                 (_rc_name, _rc_desc, _rc_image, json.dumps(_rc_types), 1, "low", "restricted", now, now),
             )
         else:
             store.execute(
-                "UPDATE runtime_classes SET runtime_image=?, allowed_execution_types_json=?, enabled=1, updated_at=? WHERE name=?",
-                (_rc_image, json.dumps(_rc_types), now, _rc_name),
+                "UPDATE runtime_classes SET description=?, runtime_image=?, allowed_execution_types_json=?, enabled=1, updated_at=? WHERE name=?",
+                (_rc_desc, _rc_image, json.dumps(_rc_types), now, _rc_name),
             )
-    if not store.one(sql.SELECT_RUNTIME_CLASS_NAME_BY_NAME, ("http-gateway",)):
-        changed = True
-        store.execute(
-            sql.INSERT_RUNTIME_CLASS,
-            (
-                "http-gateway",
-                "Generic HTTP MCP runtime. Supports config-driven HTTP tools.",
-                "mcp-runtime-http-gateway:latest",
-                json.dumps(["http_request"]),
-                1,
-                "low",
-                "restricted",
-                now,
-                now,
-            ),
-        )
     if not store.one(sql.SELECT_RUNTIME_CLASS_NAME_BY_NAME, ("generic-runtime",)):
         changed = True
         store.execute(
@@ -175,7 +181,7 @@ def seed_platform_catalog() -> None:
             (
                 "generic-runtime",
                 "Generic adapter-driven MCP runtime. Loads adapter-config, targets, tools and policy.",
-                "mcp-generic-runtime:latest",
+                "agentis-generic-runtime:latest",
                 json.dumps(["http_request", "ssh"]),
                 1,
                 "medium",
@@ -192,7 +198,7 @@ def seed_platform_catalog() -> None:
             WHERE name = ?
             """,
             (
-                "mcp-generic-runtime:latest",
+                "agentis-generic-runtime:latest",
                 json.dumps(["http_request", "ssh"]),
                 1,
                 "medium",
@@ -237,17 +243,38 @@ def seed_builtin_tool_packages() -> None:
         upsert_package_dependencies(package)
 
 
+# Default image for a class a package creates, by the execution type its tools use.
+_IMAGE_FOR_EXECUTION_TYPE = {"shell": "agentis-runtime-shell:latest", "ssh": "agentis-generic-runtime:latest"}
+
+
+def _package_execution_types(package: dict[str, Any]) -> list[str]:
+    """Execution types a package needs: declared by its runtime class, else used by its tools."""
+    declared = (package.get("runtime_class") or {}).get("allowed_execution_types")
+    if declared:
+        return list(declared)
+    used = sorted({t.get("execution_type") for t in package.get("tools") or [] if t.get("execution_type")})
+    return used or ["http_request"]
+
+
 def upsert_package_dependencies(package: dict[str, Any]) -> None:
+    """Create the runtime class and execution adapters a package refers to, when they are missing.
+
+    Existing classes and adapters are shared by other packages and runtimes, so a package never
+    overwrites them: re-seeding a package used to reset a custom image's execution types to
+    ["http_request"] and replace built-in descriptions with the package's own.
+    """
     now = store.now_iso()
     runtime_class = package.get("runtime_class") or {}
     if runtime_class.get("name"):
+        execution_types = _package_execution_types(package)
         store.execute(
-            sql.UPSERT_RUNTIME_CLASS,
+            sql.INSERT_RUNTIME_CLASS + " ON CONFLICT(name) DO NOTHING",
             (
                 runtime_class["name"],
                 runtime_class.get("description") or package.get("description", ""),
-                runtime_class.get("runtime_image") or "mcp-runtime-http-gateway:latest",
-                json.dumps(runtime_class.get("allowed_execution_types") or ["http_request"]),
+                runtime_class.get("runtime_image")
+                or _IMAGE_FOR_EXECUTION_TYPE.get(execution_types[0], "agentis-runtime-http-gateway:latest"),
+                json.dumps(execution_types),
                 1,
                 runtime_class.get("risk_level") or package.get("risk_level", "low"),
                 runtime_class.get("security_profile") or "restricted",
@@ -261,17 +288,7 @@ def upsert_package_dependencies(package: dict[str, Any]) -> None:
             INSERT INTO execution_adapters(name, description, adapter_type, runtime_image, config_schema_json,
                                            adapter_contract_json, enabled, implemented, risk_level, mode, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(name) DO UPDATE SET
-              description = excluded.description,
-              adapter_type = excluded.adapter_type,
-              runtime_image = excluded.runtime_image,
-              config_schema_json = excluded.config_schema_json,
-              adapter_contract_json = excluded.adapter_contract_json,
-              enabled = excluded.enabled,
-              implemented = excluded.implemented,
-              risk_level = excluded.risk_level,
-              mode = excluded.mode,
-              updated_at = excluded.updated_at
+            ON CONFLICT(name) DO NOTHING
             """,
             (
                 adapter["name"],

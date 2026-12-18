@@ -6,7 +6,7 @@
   "template": "raghybrid-assistant",
   "status": "draft",
   "risk_level": "low",
-  "image": "mcp-runtime-http-gateway:latest",
+  "image": "agentis-runtime-http-gateway:latest",
   "on_existing": "skip",
   "tools": [
     {

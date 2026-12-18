@@ -1,5 +1,6 @@
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -8,15 +9,19 @@ from urllib.request import Request as _UrlRequest
 from urllib.request import urlopen
 
 import docker
-from docker.errors import NotFound
+from docker.errors import BuildError, ImageNotFound, NotFound
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# Docker step headers and package-manager chatter that never explain a failure.
+_BUILD_NOISE = re.compile(r"Step \d+/\d+ :|---> |Running in |Removing intermediate|Downloading metadata|\(microdnf:\d+\)|Found 0 entitlement")
 
 
-NETWORK = os.getenv("MCP_RUNTIME_NETWORK", "ai-net")
-PUBLIC_PORT_BASE = int(os.getenv("MCP_RUNTIME_PUBLIC_PORT_BASE", "19000"))
-PUBLIC_BASE_URL = os.getenv("MCP_RUNTIME_PUBLIC_BASE_URL", "http://localhost").rstrip("/")
-CONFIG_CONTAINER_ROOT = os.getenv("MCP_PLATFORM_CONFIG_ROOT", "/data/configs")
-CONFIG_HOST_ROOT = os.getenv("MCP_PLATFORM_CONFIG_HOST_ROOT", CONFIG_CONTAINER_ROOT)
-CALLBACK_URL = os.getenv("MCP_PLATFORM_CALLBACK_URL", "http://mcp-platform:8080")
+NETWORK = os.getenv("AGENTIS_RUNTIME_NETWORK", "ai-net")
+PUBLIC_PORT_BASE = int(os.getenv("AGENTIS_RUNTIME_PUBLIC_PORT_BASE", "19000"))
+PUBLIC_BASE_URL = os.getenv("AGENTIS_RUNTIME_PUBLIC_BASE_URL", "http://localhost").rstrip("/")
+CONFIG_CONTAINER_ROOT = os.getenv("AGENTIS_CONFIG_ROOT", "/data/configs")
+CONFIG_HOST_ROOT = os.getenv("AGENTIS_CONFIG_HOST_ROOT", CONFIG_CONTAINER_ROOT)
+CALLBACK_URL = os.getenv("AGENTIS_CALLBACK_URL", "http://agentis:8080")
 
 
 @dataclass(frozen=True)
@@ -41,7 +46,7 @@ class InstanceStatus:
 
 
 def container_name(server_id: str) -> str:
-    return f"mcp-runtime-{server_id}"
+    return f"agentis-runtime-{server_id}"
 
 
 def host_config_path(config_path: str) -> str:
@@ -71,7 +76,7 @@ class DockerDeploymentDriver:
         preferred = PUBLIC_PORT_BASE + sum(ord(ch) for ch in server_id) % 800
         used_ports: set[int] = set()
         try:
-            for container in self._client.containers.list(filters={"name": "mcp-runtime-"}):
+            for container in self._client.containers.list(filters={"name": "agentis-runtime-"}):
                 for port_bindings in (container.ports or {}).values():
                     for binding in port_bindings or []:
                         if binding and binding.get("HostPort"):
@@ -99,6 +104,11 @@ class DockerDeploymentDriver:
 
         runtime_env_path = Path(spec.config_mount) / "runtime-env.json"
         runtime_env: dict[str, str] = {
+            "AGENTIS_CALLBACK_URL": CALLBACK_URL,
+            "AGENTIS_RUNTIME_ID": spec.server_id,
+            # Backward-compat: runtime images built before the Agentis rename read the old
+            # MCP_PLATFORM_* names. Inject both so existing runtimes keep calling back
+            # without needing their images rebuilt.
             "MCP_PLATFORM_CALLBACK_URL": CALLBACK_URL,
             "MCP_RUNTIME_ID": spec.server_id,
             **spec.env,
@@ -222,19 +232,20 @@ class DockerDeploymentDriver:
 
     def sync_statuses(self) -> list[InstanceStatus]:
         """One-shot scan of all mcp-runtime containers for bulk reconciliation."""
+        # Docker API errors propagate: a partial list would mark live runtimes as missing.
         statuses: list[InstanceStatus] = []
-        try:
-            for c in self._client.containers.list(all=True, filters={"name": "mcp-runtime-"}):
+        for c in self._client.containers.list(all=True, filters={"name": "agentis-runtime-"}, ignore_removed=True):
+            try:
                 c.reload()
-                docker_status = c.attrs.get("State", {}).get("Status", c.status)
-                state = "running" if docker_status == "running" else docker_status
-                server_id = (c.labels or {}).get("mcp.platform.runtime_id", "")
-                if server_id:
-                    statuses.append(
-                        InstanceStatus(server_id=server_id, state=state, container_name=c.name)
-                    )
-        except Exception:
-            pass
+            except NotFound:
+                continue  # removed during the scan
+            docker_status = c.attrs.get("State", {}).get("Status", c.status)
+            state = "running" if docker_status == "running" else docker_status
+            server_id = (c.labels or {}).get("mcp.platform.runtime_id", "")
+            if server_id:
+                statuses.append(
+                    InstanceStatus(server_id=server_id, state=state, container_name=c.name)
+                )
         return statuses
 
     def container_logs(self, server_id: str, tail: int = 80) -> list[str]:
@@ -263,4 +274,21 @@ class DockerDeploymentDriver:
             raise RuntimeError(f"reload failed: {exc}") from exc
 
     def build_image(self, context_path: Path, tag: str) -> None:
-        self._client.images.build(path=str(context_path), tag=tag, rm=True, pull=False)
+        try:
+            self._client.images.build(path=str(context_path), tag=tag, rm=True, pull=False)
+        except BuildError as exc:
+            # The exception names only the failing command; the reason ("No package matches 'x'",
+            # "Unable to locate package x") is in the build output — put its tail first for the UI.
+            lines = [
+                _ANSI.sub("", line).strip()
+                for chunk in exc.build_log or []
+                for line in str(chunk.get("stream") or "").splitlines()
+            ]
+            tail = "\n".join([line for line in lines if line and not _BUILD_NOISE.match(line)][-6:])
+            raise RuntimeError(f"{tail}\n\n{exc.msg}"[:4000] if tail else exc.msg) from exc
+
+    def remove_image(self, tag: str) -> None:
+        try:
+            self._client.images.remove(tag)
+        except ImageNotFound:
+            pass

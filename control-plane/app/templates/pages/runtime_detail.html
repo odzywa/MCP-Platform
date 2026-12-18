@@ -29,7 +29,11 @@
               {% if payload.get('last_error') %}&nbsp;·&nbsp; <span style='color:var(--danger)'>⚠️ {{ str(payload['last_error'])[:80] }}</span>{% endif %}
             </div>
           </div>
-          <a href="/api/runtimes/{{ runtime_id }}/export-package" style="padding:6px 12px;background:var(--surface-3);border-radius:6px;color:var(--text);font-size:12px;font-weight:600;white-space:nowrap">⬇ Export JSON</a>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <a href="/api/runtimes/{{ runtime_id }}/export-package" style="padding:6px 12px;background:var(--surface-3);border-radius:6px;color:var(--text);font-size:12px;font-weight:600;white-space:nowrap">⬇ Export JSON</a>
+            <a href="/api/runtimes/{{ runtime_id }}/export-backup{% if _is_admin %}?secrets=1{% endif %}" title="Pełny backup konfiguracji jako JSON (IaC){% if _is_admin %} — zawiera sekrety{% endif %}" style="padding:6px 12px;background:var(--surface-3);border-radius:6px;color:var(--text);font-size:12px;font-weight:600;white-space:nowrap">💾 Backup JSON</a>
+            <a href="/api/runtimes/{{ runtime_id }}/export-backup?format=yaml{% if _is_admin %}&secrets=1{% endif %}" title="Pełny backup konfiguracji jako YAML (IaC){% if _is_admin %} — zawiera sekrety{% endif %}" style="padding:6px 12px;background:var(--surface-3);border-radius:6px;color:var(--text);font-size:12px;font-weight:600;white-space:nowrap">💾 Backup YAML</a>
+          </div>
         </div>
         {{ action_forms(runtime_id) }}
       </section>
@@ -41,14 +45,14 @@
         <button class="rt-tab" onclick="rtTab('policy')" id="tab-policy">🔒 Polityka</button>
         <button class="rt-tab" onclick="rtTab('auth')" id="tab-auth">🔐 Auth {% if payload.get('mcp_auth_token') %}<span style="background:var(--success-bg);color:var(--success);font-size:10px;padding:1px 5px;border-radius:999px;margin-left:4px">ON</span>{% endif %}</button>
         <button class="rt-tab" onclick="rtTab('creds')" id="tab-creds">🔑 Sekrety ({{ len(credentials) }})</button>
-        <button class="rt-tab" onclick="rtTab('adapters')" id="tab-adapters">⚙️ Silniki ({{ len(runtime_adapters) }})</button>
+        <button class="rt-tab" onclick="rtTab('adapters')" id="tab-adapters">⚙️ Typy wykonywania ({{ len(runtime_adapters) }})</button>
         <button class="rt-tab" onclick="rtTab('logs')" id="tab-logs">📋 Logi</button>
         <button class="rt-tab" onclick="rtTab('audit')" id="tab-audit">🤖 Wywołania ({{ len(runtime_tool_calls) }})</button>
         <button class="rt-tab" onclick="rtTab('test')" id="tab-test">🧪 Test</button>
         <button class="rt-tab" onclick="rtTab('clone')" id="tab-clone">🔁 Klonuj</button>
       </div>
 <style>
-.rt-tab.rt-pane{display:none}.rt-pane.active{display:block}
+.rt-pane{display:none}.rt-pane.active{display:block}
 </style>
 
       <!-- PANE: Podłącz -->
@@ -139,7 +143,7 @@
         <div style="margin-top:16px;display:grid;gap:14px">
           <section style="margin:0">
             <h2>Lista tools</h2>
-            <table><tr><th>Nazwa</th><th>Silnik</th><th>Status</th><th>Ryzyko</th><th>Tryb</th><th></th>{% if _is_admin %}<th>Usuń</th>{% endif %}</tr>{% for t in payload['tools'] %}<tr>
+            <table><tr><th>Nazwa</th><th>Typ wykonywania</th><th>Status</th><th>Ryzyko</th><th>Tryb</th><th></th>{% if _is_admin %}<th>Usuń</th>{% endif %}</tr>{% for t in payload['tools'] %}<tr>
           <td><b>{{ t['name'] }}</b></td>
           <td style="font-size:12px">{{ t['execution_type'] }}</td>
           <td><span class="badge {% if t['enabled'] %}running{% else %}failed{% endif %}" style="font-size:11px">{% if t['enabled'] %}enabled{% else %}disabled{% endif %}</span></td>
@@ -276,10 +280,10 @@ function ntPreset(cmd, desc) {
 
       </div><!-- /pane-tools -->
 
-      <!-- PANE: Silniki -->
+      <!-- PANE: Typy wykonywania -->
       <div class="rt-pane" id="pane-adapters">
       <details id="sec-adapters" style="border-radius:12px" open>
-        <summary style="font-size:16px;font-weight:800;padding:4px 0">⚙️ Silniki wykonania <span class="muted" style="font-size:13px;font-weight:400">— {{ len(runtime_adapters) }} aktywnych</span></summary>
+        <summary style="font-size:16px;font-weight:800;padding:4px 0">⚙️ Typy wykonywania <span class="muted" style="font-size:13px;font-weight:400">— {{ len(runtime_adapters) }} aktywnych</span></summary>
         <div style="margin-top:16px">
           <p class="muted"><b>shell</b> = komendy CLI &nbsp;|&nbsp; <b>http_request</b> = HTTP calls. Po redeploy runtime załaduje nową konfigurację.</p>
           {% if runtime_adapters %}<table><tr><th>Adapter</th><th>Konfiguracja</th><th>Polityka</th><th>Status</th><th></th></tr>{% for item in runtime_adapters %}
@@ -486,6 +490,23 @@ function ntPreset(cmd, desc) {
         </div>
       </details>
 
+      <details id="sec-resources" style="border-radius:12px;margin-top:16px">
+        <summary style="font-size:16px;font-weight:800;padding:4px 0">📦 Limity zasobów kontenera</summary>
+        <div style="margin-top:16px;display:grid;gap:14px">
+          <p class="muted" style="font-size:12px;margin:0">Puste pole = zostaje twardy baseline platformy (<code>512m</code> RAM, <code>1</code> CPU, <code>64m</code> /tmp). Zmiana wymaga odtworzenia kontenera — jeśli serwer działa, zapis automatycznie go <b>redeployuje</b>.</p>
+          <form method="post" action="/api/runtimes/{{ runtime_id }}/resources">
+            <div class="grid">
+              <label>Pamięć RAM (mem_limit)<input name="mem_limit" value="{{ payload['resources'].get('mem_limit', '') }}" placeholder="2g"></label>
+              <label>Liczba CPU (cpus)<input name="cpus" value="{{ payload['resources'].get('cpus', '') }}" placeholder="2"></label>
+              <label>Rozmiar /tmp (tmpfs_size)<input name="tmpfs_size" value="{{ payload['resources'].get('tmpfs_size', '') }}" placeholder="512m"></label>
+            </div>
+            <div style="padding:8px 0">
+              <button type="submit" style="background:var(--success-solid);padding:9px 20px;font-size:13px;font-weight:700;border-radius:8px;border:none;color:var(--text-strong);cursor:pointer">💾 Zapisz limity i redeploy</button>
+            </div>
+          </form>
+        </div>
+      </details>
+
       </div><!-- /pane-policy -->
 
       <!-- PANE: Logi -->
@@ -565,7 +586,7 @@ function ntPreset(cmd, desc) {
       <!-- PANE: Klonuj -->
       <div class="rt-pane" id="pane-clone">
         <h2>🔁 Klonuj serwer</h2>
-        <p class="muted">Tworzy kopię z tymi samymi toolami, polityką i silnikami. Sekrety trzeba dodać osobno.</p>
+        <p class="muted">Tworzy kopię z tymi samymi toolami, polityką i typami wykonywania. Sekrety trzeba dodać osobno.</p>
         <form method="post" action="/api/runtimes/{{ runtime_id }}/clone" class="inline" style="grid-template-columns:1fr auto">
           <label>Nowa nazwa<input name="name" placeholder="{{ payload['name'] }}-copy"></label>
           <button style="align-self:end">Klonuj</button>

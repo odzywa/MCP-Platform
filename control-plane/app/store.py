@@ -1,5 +1,6 @@
 import json
 import os
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -7,12 +8,27 @@ from pathlib import Path
 from typing import Any
 
 
-DB_PATH = os.getenv("MCP_PLATFORM_DB", "/data/mcp_platform.db")
-CONFIG_ROOT = Path(os.getenv("MCP_PLATFORM_CONFIG_ROOT", "/data/configs"))
+DB_PATH = os.getenv("AGENTIS_DB", "/data/agentis.db")
+CONFIG_ROOT = Path(os.getenv("AGENTIS_CONFIG_ROOT", "/data/configs"))
+# Secret shared with the operator through the data volume; runtime containers mount only configs/<id>.
+INTERNAL_TOKEN_FILE = Path(DB_PATH).parent / ".internal-token"
 
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def internal_token() -> str:
+    """Token of the operator's calls to the control plane, created on first use."""
+    INTERNAL_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(INTERNAL_TOKEN_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o640)
+    except FileExistsError:
+        return INTERNAL_TOKEN_FILE.read_text(encoding="utf-8").strip()
+    token = secrets.token_urlsafe(32)
+    with os.fdopen(fd, "w", encoding="utf-8") as file:
+        file.write(token)
+    return token
 
 
 @contextmanager
@@ -31,6 +47,7 @@ def db():
 
 def init_db() -> None:
     CONFIG_ROOT.mkdir(parents=True, exist_ok=True)
+    internal_token()
     with db() as conn:
         conn.executescript(
             """
@@ -44,7 +61,7 @@ def init_db() -> None:
               risk_level TEXT NOT NULL DEFAULT 'low',
               endpoint_url TEXT,
               container_name TEXT,
-              image TEXT NOT NULL DEFAULT 'mcp-runtime-http-gateway:latest',
+              image TEXT NOT NULL DEFAULT 'agentis-runtime-http-gateway:latest',
               config_path TEXT,
               last_error TEXT,
               created_at TEXT NOT NULL,
@@ -215,6 +232,13 @@ def init_db() -> None:
               created_at TEXT NOT NULL,
               updated_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS oidc_logins (
+              state TEXT PRIMARY KEY,
+              nonce TEXT NOT NULL,
+              verifier TEXT NOT NULL,
+              next_url TEXT NOT NULL,
+              created_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS sessions (
               token TEXT PRIMARY KEY,
               user_id INTEGER NOT NULL,
@@ -293,12 +317,24 @@ def init_db() -> None:
         rt_columns = {row["name"] for row in conn.execute("PRAGMA table_info(runtimes)").fetchall()}
         if "mcp_auth_token" not in rt_columns:
             conn.execute("ALTER TABLE runtimes ADD COLUMN mcp_auth_token TEXT NOT NULL DEFAULT ''")
+        # Per-runtime container resource limits (mem_limit, cpus, tmpfs_size) as JSON;
+        # empty {} means the operator keeps the hardened baseline.
+        if "resources_json" not in rt_columns:
+            conn.execute("ALTER TABLE runtimes ADD COLUMN resources_json TEXT NOT NULL DEFAULT '{}'")
         # One-time codes (authenticator app) for approving tool calls in the chat.
         user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
         if "totp_secret" not in user_columns:
             conn.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT ''")
             conn.execute("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0")
             conn.execute("ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0")
+        # Single sign-on: where the account comes from ('local', 'oidc', 'ldap') and its id there.
+        if "auth_source" not in user_columns:
+            conn.execute("ALTER TABLE users ADD COLUMN auth_source TEXT NOT NULL DEFAULT 'local'")
+            conn.execute("ALTER TABLE users ADD COLUMN external_id TEXT NOT NULL DEFAULT ''")
+        session_columns = {row["name"] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+        if "id_token" not in session_columns:
+            # OIDC sessions keep the ID token for logging out of Keycloak too.
+            conn.execute("ALTER TABLE sessions ADD COLUMN id_token TEXT NOT NULL DEFAULT ''")
 
 
 def rows(query: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:

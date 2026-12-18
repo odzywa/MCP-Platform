@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block content %}{% set _adv_base_opts %}{% for v, l in _adv_builtin %}<option value="{{ v }}"{% if v == 'mcp-runtime-shell:latest' %}selected{% endif %}>{{ l }}</option>{% endfor %}{% for r in _adv_custom_images %}<option value="{{ r['runtime_image'] }}">{{ r['runtime_image'] }} — własny zbudowany</option>{% endfor %}<option value="__custom__">⌨️ Inny — wpisz ręcznie (zaawansowane)</option>{% endset %}
+{% block content %}{% set _adv_base_opts %}{% for v, l in _adv_builtin %}<option value="{{ v }}"{% if v == 'agentis-runtime-shell:latest' %}selected{% endif %}>{{ l }}</option>{% endfor %}{% for r in _adv_custom_images %}<option value="{{ r['runtime_image'] }}">{{ r['runtime_image'] }} — własny zbudowany</option>{% endfor %}<option value="__custom__">⌨️ Inny — wpisz ręcznie (zaawansowane)</option>{% endset %}
 
 <style>
 .adv-wrap { max-width:740px; margin:0 auto; display:grid; gap:18px; }
@@ -55,13 +55,13 @@
         <button type="button" class="adv-type-btn" onclick="chooseSource('package')">
           <div class="icon">📦</div>
           <div class="name">Gotowa paczka</div>
-          <div class="desc">Wybierz z katalogu — tools, silnik i polityka konfigurują się automatycznie</div>
+          <div class="desc">Wybierz z katalogu — tools, typ wykonywania i polityka konfigurują się automatycznie</div>
         </button>
         {% if not _can_shell %}{% else %}
         <button type="button" class="adv-type-btn" onclick="chooseSource('blank')">
           <div class="icon">🔧</div>
           <div class="name">Od zera</div>
-          <div class="desc">Wybierz silnik wykonania i zdefiniuj tools ręcznie po utworzeniu</div>
+          <div class="desc">Wybierz typ wykonywania i zdefiniuj tools ręcznie po utworzeniu</div>
         </button>{% endif %}
         {% if _can_shell %}{% else %}<div class="adv-type-btn" style="opacity:.45;cursor:not-allowed;border-color:var(--danger-border);pointer-events:none"><div class="icon">🔒</div><div class="name">Od zera</div><div class="desc" style="color:var(--danger)">Niedostępne dla roli read_write — tylko gotowe paczki</div></div>{% endif %}
       </div>
@@ -87,7 +87,7 @@
 
       <!-- Blank engine picker (hidden until "blank" chosen) -->
       <div id="engine-picker" style="display:none;margin-top:16px">
-        <div style="font-weight:700;font-size:13px;color:var(--text-soft);margin-bottom:10px">Wybierz silnik wykonania:</div>
+        <div style="font-weight:700;font-size:13px;color:var(--text-soft);margin-bottom:10px">Wybierz typ wykonywania:</div>
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
           <button type="button" class="adv-type-btn" onclick="chooseEngine('http_request','http-gateway')" id="eng-http">
             <div class="icon">🌐</div>
@@ -202,6 +202,12 @@
         <div id="adv-build-progress" style="display:none;margin-top:10px;padding:10px 12px;background:var(--surface-1);border-radius:6px;font-size:13px">
           <span id="adv-build-spinner">⏳</span> <span id="adv-build-status">Budowanie...</span>
         </div>
+        <div id="adv-build-error" style="display:none;margin-top:10px;background:var(--danger-bg);border:2px solid var(--danger-border);border-radius:8px;padding:14px 16px">
+          <div style="font-weight:800;color:var(--danger);margin-bottom:6px">❌ Budowanie nie powiodło się</div>
+          <code id="adv-build-error-msg" style="display:block;font-size:11px;color:var(--warning);word-break:break-all;line-height:1.6"></code>
+          <div id="adv-build-error-hint" style="margin-top:8px;font-size:12px;color:var(--text)"></div>
+          <button type="button" onclick="advBuildReset()" style="background:var(--surface-3);border:none;color:var(--text-strong);padding:8px 14px;border-radius:6px;font-size:12px;cursor:pointer;margin-top:10px">← Popraw i spróbuj ponownie</button>
+        </div>
       </div>
 
       <button type="button" class="adv-big-btn" onclick="goStep(3)" id="step2-next" style="margin-top:14px">Dalej →</button>
@@ -273,6 +279,13 @@
             <div style="color:var(--muted);font-size:12px;margin-top:2px">Zapobiega usuwaniu danych i operacjom nieodwracalnym (<code>delete</code>, <code>drop</code>)</div>
           </div>
         </label>
+            <label style="display:flex;align-items:flex-start;gap:12px;cursor:pointer;background:var(--surface-1);border:1px solid var(--line);border-radius:8px;padding:12px 14px">
+              <input type="checkbox" name="policy_require_approval" value="1" checked form="adv-form" style="width:auto;margin-top:2px;flex-shrink:0">
+              <div>
+                <div style="font-weight:700;font-size:13px;color:var(--text-strong)">✋ Pytaj o akceptację w czacie</div>
+                <div style="color:var(--muted);font-size:12px;margin-top:2px">Serwery shell: zanim narzędzie zapisujące lub usuwające się wykona, w czacie pojawi się prośba o zgodę (okno w kliencie, link albo kod z aplikacji Authenticator). Model nie może zatwierdzić sam. Działa, gdy narzędzia nie są zablokowane opcjami wyżej.</div>
+              </div>
+            </label>
       </div>
 
       <!-- Limity -->
@@ -361,6 +374,7 @@
   </form>
 </div>
 
+<script src="{{ static_url('js/image-build.js') }}"></script>
 <script>
 (function() {
   var source = null;
@@ -638,11 +652,11 @@
     var custom = document.getElementById('adv-build-base-custom');
     var hint = document.getElementById('adv-base-hint');
     var hints = {
-      'mcp-runtime-shell:latest': '✅ Zawiera oc, kubectl, curl, jq + Python 3.12 UBI9 (RHEL 9)',
-      'mcp-runtime-http-gateway:latest': '✅ HTTP gateway, Python 3.12',
+      'agentis-runtime-shell:latest': '✅ Zawiera oc, kubectl, curl, jq + Python 3.12 UBI9 (RHEL 9)',
+      'agentis-runtime-http-gateway:latest': '✅ HTTP gateway, Python 3.12',
       'python:3.12-slim': '⚠️ Czysty Python — dodaj curl w APT jeśli potrzebny',
       'debian:bookworm-slim': '⚠️ Czysty Debian — dodaj wszystkie potrzebne paczki',
-      '__custom__': '⚠️ UWAGA: Czysty obraz OS (ubuntu, debian, alpine) nie zadziała! Obraz musi być zbudowany na bazie mcp-runtime-shell:latest lub mcp-runtime-http-gateway:latest — tylko te mają wbudowany serwer MCP. Przykład Dockerfile: FROM mcp-runtime-shell:latest'
+      '__custom__': '⚠️ UWAGA: Czysty obraz OS (ubuntu, debian, alpine) nie zadziała! Obraz musi być zbudowany na bazie agentis-runtime-shell:latest lub agentis-runtime-http-gateway:latest — tylko te mają wbudowany serwer MCP. Przykład Dockerfile: FROM agentis-runtime-shell:latest'
     };
     if (custom) custom.style.display = sel.value === '__custom__' ? 'block' : 'none';
     if (hint) hint.innerHTML = hints[sel.value] || '';
@@ -650,6 +664,7 @@
 
   window.advBuildReset = function() {
     document.getElementById('adv-build-progress').style.display = 'none';
+    document.getElementById('adv-build-error').style.display = 'none';
     document.getElementById('adv-build-btn').disabled = false;
     document.getElementById('adv-build-btn').textContent = '🔨 Spróbuj ponownie';
   };
@@ -659,59 +674,36 @@
     var pip = (document.getElementById('adv-build-pip').value || '').trim();
     if (!apt && !pip) { document.getElementById('adv-build-apt').focus(); return; }
     var sel = document.getElementById('adv-build-base');
-    var baseImg = sel && sel.value !== '__custom__' ? sel.value : (document.getElementById('adv-build-base-custom').value.trim() || 'mcp-runtime-shell:latest');
-    var basePart = baseImg.split('/').pop().replace(/[^a-z0-9]/gi,'-').replace(/-+/g,'-').replace(/^-|-$/g,'').toLowerCase().replace(/:[^:]*$/,'');
-    var aptPart = apt.split(/\s+/).slice(0,3).map(function(p){return p.replace(/[^a-z0-9]/g,'').substring(0,12);}).filter(Boolean).join('-');
-    var namePart = (aptPart || pip.split(/\s+/)[0].replace(/[^a-z0-9]/g,'').substring(0,12) || 'env');
-    var rcName = basePart + '-' + namePart;
-    var imgTag = 'mcp-runtime-' + rcName + ':latest';
+    var baseImg = sel && sel.value !== '__custom__' ? sel.value : (document.getElementById('adv-build-base-custom').value.trim() || 'agentis-runtime-shell:latest');
+    var n = mcpImageBuild.names(baseImg, apt, pip);
     document.getElementById('adv-build-btn').disabled = true;
+    document.getElementById('adv-build-error').style.display = 'none';
     document.getElementById('adv-build-progress').style.display = 'block';
-    document.getElementById('adv-build-status').textContent = 'Budowanie ' + imgTag + '...';
-    var body = new URLSearchParams({
-      image: imgTag, base_image: baseImg, runtime_class: rcName,
+    document.getElementById('adv-build-spinner').textContent = '⏳';
+    document.getElementById('adv-build-status').textContent = 'Budowanie ' + n.image + '...';
+    mcpImageBuild.start({
+      image: n.image, base_image: baseImg, runtime_class: n.runtimeClass,
       apt_packages: apt, pip_packages: pip,
       allowed_execution_types: 'shell', risk_level: 'low', security_profile: 'restricted'
-    });
-    fetch('/api/runtime-images/build', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body: body.toString(), redirect:'manual' })
-    .then(function() {
-      var polls = 0;
-      var t = setInterval(function() {
-        polls++;
-        fetch('/api/runtime-image-builds/latest?rc=' + encodeURIComponent(rcName))
-        .then(function(r){return r.json();}).then(function(d) {
-          if (d.status === 'done') {
-            clearInterval(t);
-            document.getElementById('adv-build-spinner').textContent = '✅';
-            document.getElementById('adv-build-status').textContent = 'Gotowe! Środowisko ' + imgTag + ' zbudowane.';
-            // Update rc-hidden and rc-select with new image
-            document.getElementById('rc-hidden').value = rcName;
-            document.getElementById('adapter-hidden').value = 'shell';
-            // Add new option to rc-select
-            var rcSel = document.getElementById('rc-select');
-            var opt = new Option(imgTag + ' (nowy)', rcName, true, true);
-            rcSel.add(opt);
-          } else if (d.status === 'failed') {
-            clearInterval(t);
-            document.getElementById('adv-build-spinner').textContent = '❌';
-            var errMsg = (d.error || 'nieznany błąd');
-            var hint = '';
-            if (errMsg.indexOf('non-zero code: 100') !== -1 || errMsg.indexOf('Unable to locate package') !== -1) {
-              hint = '<br><br>💡 <b>Błąd 100 = paczka nie istnieje w Debian APT.</b><br>Sprawdź nazwę — np. <code>postgres-client</code> ❌ → <code>postgresql-client</code> ✅<br>Szukaj na <a href="https://packages.debian.org" target="_blank" style="color:var(--info)">packages.debian.org</a>';
-            } else if (errMsg.indexOf('non-zero code: 1') !== -1) {
-              hint = '<br><br>💡 Sprawdź nazwy pakietów na <a href="https://packages.debian.org" target="_blank" style="color:var(--info)">packages.debian.org</a>';
-            }
-            document.getElementById('adv-build-progress').innerHTML =
-              '<div style="background:var(--danger-bg);border:2px solid var(--danger-border);border-radius:8px;padding:14px 16px">' +
-              '<div style="font-weight:800;color:var(--danger);margin-bottom:6px">❌ Budowanie nie powiodło się</div>' +
-              '<code style="font-size:11px;color:var(--warning);word-break:break-all;line-height:1.6">' + errMsg.slice(0, 300) + '</code>' +
-              hint +
-              '<br><br><button type="button" onclick="advBuildReset()" ' +
-              'style="background:var(--surface-3);border:none;color:var(--text-strong);padding:8px 14px;border-radius:6px;font-size:12px;cursor:pointer;margin-top:8px">← Popraw i spróbuj ponownie</button>' +
-              '</div>';
-          } else if (polls > 90) { clearInterval(t); document.getElementById('adv-build-status').textContent = 'Timeout — odśwież stronę i sprawdź Runtime Image Builds.'; }
-        }).catch(function(){});
-      }, 3000);
+    }, {
+      done: function() {
+        document.getElementById('adv-build-spinner').textContent = '✅';
+        document.getElementById('adv-build-status').textContent = 'Gotowe! Środowisko ' + n.image + ' zbudowane.';
+        document.getElementById('rc-hidden').value = n.runtimeClass;
+        document.getElementById('adapter-hidden').value = 'shell';
+        var rcSel = document.getElementById('rc-select');
+        rcSel.add(new Option(n.image + ' (nowy)', n.runtimeClass, true, true));
+      },
+      failed: function(msg, hint) {
+        document.getElementById('adv-build-progress').style.display = 'none';
+        document.getElementById('adv-build-error-msg').textContent = String(msg).slice(0, 600);
+        document.getElementById('adv-build-error-hint').textContent = hint ? '💡 ' + hint : '';
+        document.getElementById('adv-build-error').style.display = 'block';
+        document.getElementById('adv-build-btn').disabled = false;
+      },
+      timeout: function() {
+        document.getElementById('adv-build-status').textContent = 'Budowanie trwa dłużej niż zwykle — status sprawdzisz w zakładce Obrazy.';
+      }
     });
   };
 
@@ -762,7 +754,7 @@
     document.getElementById('summary').innerHTML =
       '🖥️ <b>Serwer:</b> ' + name + '<br>' +
       (pkgId ? '📦 <b>Paczka:</b> ' + pkgName + '<br>' : toolLine) +
-      '⚙️ <b>Silnik:</b> ' + (adapter||'—') + ' &nbsp; 🏗️ <b>Środowisko:</b> ' + (rc||'—') + '<br>' +
+      '⚙️ <b>Typ wykonywania:</b> ' + (adapter||'—') + ' &nbsp; 🏗️ <b>Środowisko:</b> ' + (rc||'—') + '<br>' +
       '🔒 <b>Tylko odczyt:</b> ' + (ro?'✅':'❌') + ' &nbsp; ' +
       '🚫 <b>Blokuj zapis:</b> ' + (bw?'✅':'❌') + ' &nbsp; ' +
       '⛔ <b>Blokuj destruktywne:</b> ' + (bd?'✅':'❌') + '<br>' +

@@ -5,6 +5,7 @@ user a link. The decision is made on that page by a logged-in user — never by 
 the decision endpoint is outside /api/ (the service API token does not work there), needs a
 session cookie and a POST, and an approval can be used for exactly one execution.
 """
+import hashlib
 import json
 import os
 import re
@@ -22,7 +23,7 @@ from ..web import render_page
 router = APIRouter()
 
 # Public address of the control plane, used to build approval links shown in the chat.
-PUBLIC_URL = os.getenv("MCP_PLATFORM_PUBLIC_URL", "http://localhost:18100").rstrip("/")
+PUBLIC_URL = os.getenv("AGENTIS_PUBLIC_URL", "http://localhost:18100").rstrip("/")
 # A request nobody decided on within this time can no longer be approved.
 PENDING_MAX_AGE_SECONDS = 3600
 _ID_RE = re.compile(r"[a-f0-9]{16,64}")
@@ -64,6 +65,16 @@ def _recent_code_failures(runtime_id: str) -> int:
     return int(row["n"]) if row else 0
 
 
+def _expected_id(runtime_id: str, tool_name: str, arguments: dict[str, Any]) -> str:
+    """Same hash as _approval_key in runtime-shell: the id is bound to what the human will see."""
+    payload = json.dumps({"r": runtime_id, "t": tool_name, "a": arguments}, sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode()).hexdigest()[:32]
+
+
+def _expired(row: dict[str, Any]) -> bool:
+    return row["status"] == "pending" and _age_seconds(row["created_at"]) > PENDING_MAX_AGE_SECONDS
+
+
 def _request(req_id: str) -> dict[str, Any]:
     row = store.one("SELECT * FROM approval_requests WHERE id = ?", (req_id,)) if _ID_RE.fullmatch(req_id) else None
     if not row:
@@ -71,7 +82,7 @@ def _request(req_id: str) -> dict[str, Any]:
     return row
 
 
-# ── Called by runtime containers (no cookie; ids are unguessable hashes) ───────
+# ── Called by runtime containers (no cookie; the request id is a hash of its content) ───
 
 @router.post("/api/approval-request")
 async def create_approval_request(request: Request) -> JSONResponse:
@@ -82,21 +93,25 @@ async def create_approval_request(request: Request) -> JSONResponse:
         raise HTTPException(status_code=400, detail="invalid JSON")
     req_id = str(payload.get("id") or "")
     runtime_id = str(payload.get("runtime_id") or "")
-    if not _ID_RE.fullmatch(req_id):
+    tool_name = str(payload.get("tool_name", ""))
+    arguments = payload.get("arguments") or {}
+    # This endpoint is public. Without this check anyone could swap the command shown to the
+    # human, who would then approve something else than the runtime is going to execute.
+    if not _ID_RE.fullmatch(req_id) or not isinstance(arguments, dict) or req_id != _expected_id(runtime_id, tool_name, arguments):
         raise HTTPException(status_code=400, detail="invalid id")
     if not store.one("SELECT id FROM runtimes WHERE id = ? AND status != 'deleted'", (runtime_id,)):
         raise HTTPException(status_code=404, detail="unknown runtime")
     now = store.now_iso()
     values = (
         runtime_id,
-        str(payload.get("tool_name", "")),
-        json.dumps(payload.get("arguments") or {}, ensure_ascii=False),
+        tool_name,
+        json.dumps(arguments, ensure_ascii=False),
         str(payload.get("mode", "write")),
         str(payload.get("caller_ip", "")),
         str(payload.get("model", "")),
         now,
     )
-    existing = store.one("SELECT status FROM approval_requests WHERE id = ?", (req_id,))
+    existing = store.one("SELECT status, created_at FROM approval_requests WHERE id = ?", (req_id,))
     if not existing:
         store.execute(
             """INSERT INTO approval_requests
@@ -104,9 +119,9 @@ async def create_approval_request(request: Request) -> JSONResponse:
                VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?)""",
             (req_id, *values),
         )
-    elif existing["status"] != "pending":
+    elif existing["status"] != "pending" or _expired(existing):
         # Same tool + arguments asked again after the previous decision was used, expired or
-        # rejected — a new decision is needed.
+        # rejected, or nobody decided in time — a new decision is needed.
         store.execute(
             """UPDATE approval_requests
                SET runtime_id=?, tool_name=?, arguments_json=?, mode=?, status='pending', caller_ip=?, model=?,
@@ -124,12 +139,13 @@ async def create_approval_request(request: Request) -> JSONResponse:
 @router.get("/api/approval-status/{req_id}")
 def get_approval_status(req_id: str) -> JSONResponse:
     row = store.one(
-        "SELECT status, reject_reason, decided_at FROM approval_requests WHERE id = ?", (req_id,)
+        "SELECT status, created_at, reject_reason, decided_at FROM approval_requests WHERE id = ?", (req_id,)
     )
     if not row:
         return JSONResponse({"status": "not_found"}, status_code=404)
     return JSONResponse({
-        "status": row["status"],
+        # "expired" makes the runtime register the request again instead of waiting for it
+        "status": "expired" if _expired(row) else row["status"],
         "reject_reason": row.get("reject_reason"),
         # lets the runtime ignore an approval granted long ago
         "decided_at": row.get("decided_at"),
@@ -215,7 +231,7 @@ def approval_page(req_id: str, ok: str = "") -> str:
         runtime_name=(runtime or {}).get("name") or row["runtime_id"],
         command=command,
         arguments=json.dumps(arguments, indent=2, ensure_ascii=False),
-        expired=row["status"] == "pending" and _age_seconds(row["created_at"]) > PENDING_MAX_AGE_SECONDS,
+        expired=_expired(row),
         can_decide=role in ("admin", "read_write"),
     )
 

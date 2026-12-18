@@ -5,24 +5,24 @@ from typing import Any
 # so the result still contains the MCP runtime and can be deployed as a server.
 PLATFORM_BASE_IMAGES: list[dict[str, Any]] = [
     {
-        "image": "mcp-runtime-shell:latest",
-        "label": "mcp-runtime-shell — komendy shell (zalecany)",
+        "image": "agentis-runtime-shell:latest",
+        "label": "agentis-runtime-shell — komendy shell (zalecany)",
         "contains": "oc, kubectl, curl, jq, ssh, ping, tar, gzip",
         "runtime_class": "shell-readonly / shell-readwrite",
         "execution_types": ["shell"],
         "family": "rhel",
     },
     {
-        "image": "mcp-runtime-http-gateway:latest",
-        "label": "mcp-runtime-http-gateway — wywołania HTTP/REST",
+        "image": "agentis-runtime-http-gateway:latest",
+        "label": "agentis-runtime-http-gateway — wywołania HTTP/REST",
         "contains": "klient HTTP (httpx)",
         "runtime_class": "http-gateway",
         "execution_types": ["http_request"],
         "family": "rhel",
     },
     {
-        "image": "mcp-runtime-openapi:latest",
-        "label": "mcp-runtime-openapi — auto-MCP ze specyfikacji OpenAPI",
+        "image": "agentis-runtime-openapi:latest",
+        "label": "agentis-runtime-openapi — auto-MCP ze specyfikacji OpenAPI",
         "contains": "FastMCP.from_openapi",
         "runtime_class": "openapi",
         "execution_types": ["http_request"],

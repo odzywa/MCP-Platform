@@ -1,12 +1,12 @@
 {
   "id": "platform-manager",
-  "name": "MCP Platform Manager",
-  "description": "Meta-MCP: lokalny LLM (Qwen, Llama, Mistral…) może samodzielnie tworzyć, konfigurować i zarządzać serwerami MCP na platformie bez interwencji człowieka. Wywołaj get_instructions → list_packages → create_mcp_server → deploy_server. Wymaga zmiennych PLATFORM_URL i PLATFORM_TOKEN w Runtime Credentials (PLATFORM_TOKEN musi być równy MCP_PLATFORM_API_TOKEN control-plane).",
+  "name": "Agentis Manager",
+  "description": "Meta-MCP: lokalny LLM (Qwen, Llama, Mistral…) może samodzielnie tworzyć, konfigurować i zarządzać serwerami MCP na platformie bez interwencji człowieka. Wywołaj get_instructions → list_packages → create_mcp_server → deploy_server. Wymaga zmiennych PLATFORM_URL i PLATFORM_TOKEN w Runtime Credentials (PLATFORM_TOKEN musi być równy AGENTIS_API_TOKEN control-plane).",
   "category": "other",
   "risk_level": "high",
   "runtime_class": {
     "name": "shell-readwrite",
-    "runtime_image": "mcp-runtime-shell:latest",
+    "runtime_image": "agentis-runtime-shell:latest",
     "allowed_execution_types": [
       "shell"
     ],
@@ -22,7 +22,7 @@
     "require_approval_for": "auto"
   },
   "credentials_hint": {
-    "PLATFORM_URL": "URL platformy, np. http://mcp-platform:8080 lub https://mcp-platform.apps.cluster.dom"
+    "PLATFORM_URL": "URL platformy, np. http://agentis:8080 lub https://agentis.apps.cluster.dom"
   },
   "tools": [
     {

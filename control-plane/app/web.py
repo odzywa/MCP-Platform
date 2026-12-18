@@ -96,10 +96,10 @@ _PAGE_DESCRIPTIONS: dict[str, tuple[str, str]] = {
     "runtimes":   ("🖥️ Moje serwery MCP", "Lista wszystkich serwerów MCP na platformie — statusy, endpointy do podłączenia w AI oraz zarządzanie (deploy, stop, restart, logi)."),
     "external":   ("🔗 Zewnętrzne MCP", "Rejestruj i monitoruj serwery MCP działające poza platformą — np. pobrane z GitHuba lub uruchomione ręcznie. Platforma sprawdza ich dostępność i wylistowuje tools."),
     "webhooks":   ("🔔 Webhooki", "Powiadomienia HTTP gdy serwer MCP padnie, health check się nie powiedzie lub tool zwróci błąd. Integracja ze Slackiem, Teams, Discordem lub własnym systemem."),
-    "packages":   ("🏗️ Build", "Wbudowane szablony + serwery z Kreatora zaawansowanego. Wdróż jednym kliknięciem; własne obrazy z dodatkowymi narzędziami zbudujesz w zakładce Budowanie obrazów."),
-    "adapters":   ("⚙️ Silniki wykonania", "Globalne typy egzekucji dostępne na platformie (http_request, shell, ssh…). Określają jak runtime wywołuje narzędzia. Możesz dodawać własne silniki z własnym obrazem Docker."),
-    "classes":    ("🏗️ Typy środowisk", "Typy środowisk określają jaki obraz Docker jest uruchamiany dla danego serwera i jakie silniki są dozwolone. Nowe typy tworzy Runtime Image Builder automatycznie."),
-    "images":     ("🐳 Budowanie obrazów", "Zbuduj własny obraz kontenera: wybierz obraz bazowy i doinstaluj do niego narzędzia (pakiety systemowe, pip). Niżej lista obrazów ze statusem budowania."),
+    "packages":   ("🏗️ Gotowe MCP", "Wbudowane szablony + serwery z Kreatora zaawansowanego. Wdróż jednym kliknięciem; własne obrazy z dodatkowymi narzędziami zbudujesz w zakładce Obrazy."),
+    "adapters":   ("⚙️ Typy wykonywania", "Sposób, w jaki serwer wywołuje narzędzie: http_request (zapytanie HTTP), shell (komenda w kontenerze), ssh (zdalna komenda). To globalny katalog mechanizmów — każde narzędzie ma dokładnie jeden typ wykonywania. Które z nich wolno użyć, decyduje Typ środowiska serwera."),
+    "classes":    ("🧱 Typy środowisk", "Obraz Dockera, w którym działa serwer (jakie binarki są w środku, np. nmap czy kubectl), wraz z listą dozwolonych Typów wykonywania. Jeden typ środowiska zwykle dopuszcza kilka typów wykonywania. Nowe typy środowisk powstają automatycznie przy budowaniu obrazu w zakładce Obrazy."),
+    "images":     ("🐳 Obrazy", "Zbuduj własny obraz kontenera: wybierz obraz bazowy i doinstaluj do niego narzędzia (pakiety systemowe, pip). Niżej lista obrazów ze statusem budowania."),
     "security":   ("🔒 Bezpieczeństwo", "Przegląd polityk bezpieczeństwa wszystkich serwerów i globalny hardening kontenerów. Każdy kontener działa jako user 1000, bez uprawnień root, z read-only filesystem."),
     "audit":      ("🔍 Audit log", "Historia wszystkich operacji na platformie — kto i kiedy uruchomił deploy, zmienił konfigurację, otworzył stronę serwera lub wywołał akcję. Przydatne do audytu dostępu."),
     "logs":       ("📋 Logi", "Logi diagnostyczne kontenerów runtime — błędy startowania, komunikaty aplikacji, wyniki health checków. Pomocne przy debugowaniu problemów z serwerem."),
@@ -116,15 +116,15 @@ _NAV_GROUPS: list[tuple[str, list[tuple[str, str, str, str, str, str]]]] = [
     ]),
     ("Serwery MCP", [
         ("quickstart", "Szybki start",         "zap",       "/quick-start",     "Utwórz gotowy serwer MCP w 2 krokach — bez pisania kodu",                "read_write"),
-        ("create",     "Kreator zaawansowany", "sliders",   "/create",          "Kreator krok po kroku z pełną kontrolą — wybór paczki, silnika, polityki", "read_write"),
+        ("create",     "Kreator zaawansowany", "sliders",   "/create",          "Kreator krok po kroku z pełną kontrolą — wybór paczki, typu wykonywania, polityki", "read_write"),
         ("runtimes",   "Moje serwery",         "server",    "/runtimes",        "Lista wszystkich serwerów MCP — status, endpointy, zarządzanie",          "read_only"),
         ("external",   "Zewnętrzne MCP",       "link",      "/external-mcp",    "Rejestruj i monitoruj serwery MCP uruchomione poza platformą",            "read_only"),
     ]),
     ("Katalog", [
-        ("packages",   "Build",                "package",   "/tool-packages",   "Wdrażaj serwery MCP z gotowych paczek, importuj własne paczki",           "read_only"),
-        ("adapters",   "Silniki wykonania",    "cpu",       "/tool-types",      "Globalne typy egzekucji (http_request, shell…)",                          "admin"),
-        ("classes",    "Typy środowisk",       "layers",    "/runtime-classes", "Docker images i klasy runtime — definiują jakie binarki są dostępne",     "admin"),
-        ("images",     "Budowanie obrazów",    "boxes",     "/runtime-images",  "Własne obrazy: obraz bazowy + doinstalowane narzędzia",                   "admin"),
+        ("packages",   "Gotowe MCP",           "package",   "/tool-packages",   "Wdrażaj serwery MCP z gotowych paczek, importuj własne paczki",           "read_only"),
+        ("adapters",   "Typy wykonywania",     "cpu",       "/tool-types",      "Sposób wywołania narzędzia: http_request, shell, ssh (katalog globalny)",  "admin"),
+        ("classes",    "Typy środowisk",       "layers",    "/runtime-classes", "Obraz Dockera serwera + dozwolone w nim typy wykonywania",                "admin"),
+        ("images",     "Obrazy",               "boxes",     "/runtime-images",  "Własne obrazy: obraz bazowy + doinstalowane narzędzia",                   "admin"),
     ]),
     ("Nadzór", [
         ("security",   "Bezpieczeństwo",       "shield",    "/security",        "Przegląd polityk i hardening kontenerów",                                 "read_only"),
@@ -168,7 +168,7 @@ def _shell_context(active: str) -> dict[str, Any]:
     role = (user or {}).get("role", "admin")
     user_level = _ROLE_ORDER.get(role, 2)
     nav_groups = []
-    page_title, page_sub = _PAGE_TITLES.get(active, ("MCP Platform", ""))
+    page_title, page_sub = _PAGE_TITLES.get(active, ("Agentis", ""))
     for title, items in _NAV_GROUPS:
         tabs = [
             {"key": key, "label": label, "icon": icon, "href": href, "desc": desc}

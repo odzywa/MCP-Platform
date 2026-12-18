@@ -4,6 +4,7 @@
     <section style="max-width:480px">
       <h2>⚙️ Ustawienia konta</h2>
       <p class="muted">Zalogowany jako: <b>{{ user.get('username', '?') }}</b> · Rola: <b>{{ user.get('role', '?') }}</b></p>
+      {% if not local_account %}<p class="muted">Logujesz się przez dostawcę tożsamości (SSO) — hasło zmieniasz tam.</p>{% else %}
       <form method="post" action="/api/user/change-password">
         <div class="gen-field">
           <label>Aktualne hasło</label>
@@ -18,7 +19,7 @@
           <input type="password" name="new_password2" required style="padding:10px 12px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface-1);color:var(--text)">
         </div>
         <button style="background:var(--success-solid);padding:10px 18px;border:none;border-radius:8px;color:var(--text-strong);font-weight:700;cursor:pointer">Zmień hasło</button>
-      </form>
+      </form>{% endif %}
     </section>
 
     <section style="max-width:480px" id="totp">
@@ -30,8 +31,9 @@
       <div class="success">✅ Włączone. Każdy kod działa tylko raz.</div>
       <form method="post" action="/api/user/totp/disable">
         <div class="gen-field">
-          <label>Aktualne hasło (żeby wyłączyć)</label>
-          <input type="password" name="current_password" required style="padding:10px 12px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface-1);color:var(--text)">
+          {% if local_account %}<label>Aktualne hasło (żeby wyłączyć)</label>
+          <input type="password" name="current_password" required{% else %}<label>Aktualny kod z aplikacji (żeby wyłączyć)</label>
+          <input name="code" inputmode="numeric" autocomplete="one-time-code" required{% endif %} style="padding:10px 12px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface-1);color:var(--text)">
         </div>
         <button class="delete">Wyłącz</button>
       </form>

@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import json
 import os
 import re as _re
@@ -11,7 +10,6 @@ import threading
 import urllib.error
 import urllib.request
 from collections import OrderedDict
-from datetime import datetime, timezone
 from pathlib import Path
 from string import Template
 from typing import Any
@@ -21,10 +19,13 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from jsonschema import validate, ValidationError as JsonSchemaValidationError
 from pydantic import BaseModel, create_model, field_validator
 
+# Shared HITL/policy decision logic — baked into the image via Compose additional_contexts.
+from runtime_common import approval as _approval
+
 
 CONFIG_DIR = Path(os.getenv("RUNTIME_CONFIG_DIR", "/config"))
-CALLBACK_URL = os.getenv("MCP_PLATFORM_CALLBACK_URL", "")
-RUNTIME_ID = os.getenv("MCP_RUNTIME_ID", "")
+CALLBACK_URL = os.getenv("AGENTIS_CALLBACK_URL", "")
+RUNTIME_ID = os.getenv("AGENTIS_RUNTIME_ID", "")
 app = FastAPI(title="Generic MCP Runtime Shell", version="0.1.0")
 
 
@@ -103,6 +104,35 @@ _LEGACY_PROTOCOL = "2024-11-05"
 # session id -> client capabilities; in-memory, so after a restart clients fall back to approval links.
 _sessions: "OrderedDict[str, dict[str, Any]]" = OrderedDict()
 _MAX_SESSIONS = 2000
+# The approval dialog is a form with one required choice. An empty form is not enough: some
+# clients (opencode) answer an elicitation without fields with "accept" on their own, without
+# showing anything — so only an explicit "approve" picked by the user lets the command run.
+_APPROVAL_FIELD = "decision"
+_APPROVAL_FORM: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        _APPROVAL_FIELD: {
+            "type": "string",
+            "title": "Decyzja",
+            "description": "Czy wykonać tę operację?",
+            "enum": ["approve", "reject"],
+            "enumNames": ["✅ Zatwierdź — wykonaj", "⛔ Odrzuć"],
+        }
+    },
+    "required": [_APPROVAL_FIELD],
+}
+
+
+def _elicitation_decision(result: dict[str, Any]) -> str:
+    """accept + decision=approve -> "accept"; any other accept counts as "decline"."""
+    action = str(result.get("action") or "cancel")
+    if action not in ("accept", "decline", "cancel"):
+        return "cancel"
+    if action == "accept" and (result.get("content") or {}).get(_APPROVAL_FIELD) != "approve":
+        return "decline"
+    return action
+
+
 # elicitation request id -> future resolved by the client's JSON-RPC response
 _pending_elicitations: dict[str, "asyncio.Future[str]"] = {}
 _SSE_KEEPALIVE_SECONDS = 10
@@ -129,13 +159,13 @@ def _public_schema(tool: dict[str, Any]) -> dict[str, Any]:
     and, when one-time codes are accepted, with the approval_code parameter.
     """
     schema = tool.get("input_schema") or {}
-    props = schema.get("properties")
+    props = schema.get("properties", {})
     if not isinstance(props, dict):
         return schema
     public = {k: v for k, v in props.items() if k != "__confirm"}
-    if _code_approval_enabled():
+    if _code_approval_enabled() and (_needs_approval(tool) or policy.get("require_approval_for_prefixes")):
         public["approval_code"] = _APPROVAL_CODE_PROPERTY
-    return {**schema, "properties": public}
+    return {"type": "object", **schema, "properties": public}
 
 
 def load_config() -> None:
@@ -318,9 +348,9 @@ def _policy_check_stage(argv: list[str]) -> None:
         raise ValueError(f"blocked binary: {binary!r}")
 
     # Check prefix allowlist/blocklist.
-    # Use both the full shlex.join string AND a "subcommand key" (binary + first
-    # non-flag arg) so that global flags inserted before the subcommand
-    # (e.g. "oc --token=X --server=Y create ...") still match prefix "oc create".
+    # Allowlist: the full shlex.join string or a "subcommand key" (see _stage_sub), so
+    # "oc --token=X --server=Y get ..." still matches prefix "oc get".
+    # Blocklist: _deny_match — it has to catch the subcommand wherever it stands.
     stage_text = shlex.join(argv)
     sub = _stage_sub(argv)
     allowed_prefixes = [str(p).strip() for p in (policy.get("allowed_command_prefixes") or []) if str(p).strip()]
@@ -328,11 +358,11 @@ def _policy_check_stage(argv: list[str]) -> None:
     if allowed_prefixes and not any(
         _pfx_match(stage_text, pfx) or _pfx_match(sub, pfx) for pfx in allowed_prefixes
     ):
-        raise ValueError(f"command prefix not allowed: {stage_text}")
+        raise ValueError(f"command prefix not allowed: {sub}")
     # Blocklista jest kontrolą admina — potwierdzenie od wywołującego jej nie znosi.
     for pfx in blocked_prefixes:
-        if _pfx_match(stage_text, pfx) or _pfx_match(sub, pfx):
-            raise ValueError(f"blocked command prefix: {stage_text}")
+        if _deny_match(argv, pfx):
+            raise ValueError(f"blocked command prefix: {pfx}")
 
     # Check blocked tokens in arguments (not the binary itself).
     for arg in argv[1:]:
@@ -340,19 +370,14 @@ def _policy_check_stage(argv: list[str]) -> None:
             raise ValueError(f"blocked token in arguments: {arg!r}")
 
 
+def _tool_mode(tool: dict[str, Any]) -> str:
+    """Tool mode for policy decisions; "read-write" (Quick Start) writes, so it counts as "write"."""
+    return _approval.tool_mode(tool)
+
+
 def _policy_check(tool: dict[str, Any], arguments: dict[str, Any]) -> str | None:
-    tool_security = tool.get("security") or {}
-    tool_mode = tool_security.get("mode") or tool.get("mode", "read-only")
-    if policy.get("require_read_only") and tool_mode != "read-only":
-        return "policy: only read-only tools are permitted"
-    if policy.get("block_write_tools") and tool_mode == "write":
-        return "policy: write tools are blocked"
-    if policy.get("block_destructive_tools") and tool_mode == "destructive":
-        return "policy: destructive tools are blocked"
-    max_payload = int(policy.get("max_payload_bytes") or 1_048_576)
-    if len(json.dumps(arguments or {}).encode()) > max_payload:
-        return f"policy: request payload exceeds limit of {max_payload} bytes"
-    return None
+    """Mode/size policy gate (shared). Shell-specific allow/blocklists live in _policy_check_stage."""
+    return _approval.policy_check_mode(tool, arguments, policy)
 
 
 def _parse_pipeline_template(command_template: list[str]) -> list[list[str]]:
@@ -403,20 +428,19 @@ def _build_stage_argv(stage_template: list[str], arguments: dict[str, Any],
     argv: list[str] = []
     for part in stage_template:
         s = str(part)
-        if s.startswith("${*") and s.endswith("}"):
+        splat = _re.fullmatch(r"\$\{\*(\w+)\}", s)
+        single = _re.fullmatch(r"\$\{(\w+)\}", s)
+        if splat:
             # Multi-arg passthrough — tokenise, then extend (never join back)
-            var_name = s[3:-1]
-            raw = str(arguments.get(var_name, ""))
+            raw = str(arguments.get(splat.group(1), ""))
             try:
                 tokens = shlex.split(raw)
             except ValueError:
                 tokens = [raw]
             argv.extend(tokens)
-        elif s.startswith("${") and s.endswith("}"):
+        elif single:
             # Single-value substitution — one argv element regardless of spaces
-            var_name = s[2:-1]
-            value = merged_env.get(var_name, "")
-            argv.append(value)
+            argv.append(merged_env.get(single.group(1), ""))
         else:
             # Literal template with ${...} placeholders — safe_substitute, one element
             argv.append(Template(s).safe_substitute(merged_env))
@@ -433,29 +457,35 @@ def _minimal_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in _SHELL_INTERNAL_VARS}
 
 
-# Keywords in tool names that signal a potentially destructive or mutating action.
-# Used only when require_approval_for is set to "auto".
-_AUTO_APPROVAL_KEYWORDS = frozenset({
-    # deletes
-    "delete", "remove", "destroy", "drop", "purge", "wipe", "truncate", "erase", "clean",
-    # creates / mutations
-    "create", "apply", "deploy", "install", "patch", "scale", "expose",
-    "rollout", "new", "add", "set", "update", "replace", "restart",
-})
-
-
 def _pfx_match(text: str, pfx: str) -> bool:
     return text == pfx or text.startswith(pfx + " ")
 
 
 def _stage_sub(stage_argv: list[str]) -> str:
-    """Return 'binary subcommand' skipping leading flags, for prefix matching."""
-    parts = [stage_argv[0]]
+    """
+    Return 'binary subcommand' for allowlist matching, skipping leading --flag=value tokens.
+    A bare flag may take the next token as its value ("oc -n get delete pod x"), so the
+    subcommand cannot be told from it; only the binary is returned and the allowlist refuses.
+    """
     for a in stage_argv[1:]:
         if not a.startswith("-"):
-            parts.append(a)
+            return f"{stage_argv[0]} {a}"
+        if "=" not in a:
             break
-    return " ".join(parts)
+    return stage_argv[0]
+
+
+def _deny_match(stage_argv: list[str], pfx: str) -> bool:
+    """
+    Blocklist/approval matching: the prefix words appear in this order anywhere after the
+    binary. Flags and their values may stand between them, so "oc -n x delete pod" matches
+    "oc delete". May over-match ("oc get pod delete"), which only asks for approval or blocks.
+    """
+    binary, *words = pfx.split()
+    if stage_argv[0] != binary:
+        return False
+    rest = iter(stage_argv[1:])
+    return all(word in rest for word in words)
 
 
 def _stages_need_approval(stages: list[list[str]]) -> bool:
@@ -467,75 +497,27 @@ def _stages_need_approval(stages: list[list[str]]) -> bool:
     ]
     if not approval_prefixes:
         return False
-    for stage_argv in stages:
-        if not stage_argv:
-            continue
-        stage_text = shlex.join(stage_argv)
-        sub = _stage_sub(stage_argv)
-        if any(_pfx_match(stage_text, p) or _pfx_match(sub, p) for p in approval_prefixes):
-            return True
-    return False
+    return any(_deny_match(stage_argv, p) for stage_argv in stages if stage_argv for p in approval_prefixes)
 
 
 def _needs_approval(tool: dict[str, Any]) -> bool:
-    """
-    Return True when this tool call requires human approval.
-
-    Policy field ``require_approval_for`` controls the behaviour:
-      - not set / empty list → no approval required (default, backwards-compatible)
-      - "auto" or ["auto"]   → auto-detect: approve if mode is write/destructive
-                               OR if the tool name contains a known action keyword
-      - ["write","destructive"] → explicit list of modes that need approval
-    """
-    require_for = policy.get("require_approval_for")
-    if not require_for:
-        return False
-
-    tool_mode = (tool.get("security") or {}).get("mode") or tool.get("mode", "read-only")
-    tool_name = (tool.get("name") or "").lower()
-
-    # "auto" keyword — zero-config mode detection
-    if require_for == "auto" or (isinstance(require_for, list) and "auto" in require_for):
-        if tool_mode in ("write", "destructive"):
-            return True
-        return any(kw in tool_name for kw in _AUTO_APPROVAL_KEYWORDS)
-
-    # Explicit list of modes
-    modes = require_for if isinstance(require_for, list) else [require_for]
-    return tool_mode in modes
+    """True when this tool call requires human approval (shared logic, this runtime's policy)."""
+    return _approval.needs_approval(tool, policy)
 
 
 def _approval_timeout() -> int:
     """How long an approval dialog waits and how long an approved link stays usable (seconds)."""
-    try:
-        return max(30, int(policy.get("approval_timeout_seconds") or 300))
-    except (TypeError, ValueError):
-        return 300
+    return _approval.approval_timeout(policy)
 
 
 def _approval_key(tool_name: str, arguments: dict[str, Any]) -> str:
-    """
-    Deterministyczny identyfikator zgody: to samo narzędzie + te same argumenty
-    dają ten sam klucz, więc ponowne wywołanie odnajduje decyzję człowieka
-    bez przekazywania czegokolwiek przez model.
-    """
-    payload = json.dumps(
-        {"r": RUNTIME_ID, "t": tool_name, "a": arguments}, sort_keys=True, default=str
-    )
-    return hashlib.sha256(payload.encode()).hexdigest()[:32]
+    """Deterministic approval id for this runtime; must match control-plane _expected_id."""
+    return _approval.approval_key(RUNTIME_ID, tool_name, arguments)
 
 
 def _approval_fresh(decided_at: str | None, max_age_s: int) -> bool:
     """Zgoda starsza niż okno ważności nie upoważnia do wykonania."""
-    if not decided_at:
-        return False
-    try:
-        ts = datetime.fromisoformat(decided_at.replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - ts).total_seconds() <= max_age_s
+    return _approval.approval_fresh(decided_at, max_age_s)
 
 
 def _control_plane(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any] | None:
@@ -677,7 +659,7 @@ async def _require_approval(tool_name: str, arguments: dict[str, Any], cmd_previ
         # Klient MCP sam pyta użytkownika (okno Tak/Nie) — wywołanie czeka na odpowiedź,
         # a model nie bierze w tym udziału.
         answer = await elicit(
-            f"Approve this operation?\n\nTool: {tool_name} ({tool_mode})\nCommand: {cmd_preview}"
+            f"Zatwierdzić operację?\n\nNarzędzie: {tool_name} ({tool_mode})\nKomenda: {cmd_preview}"
         )
         if answer == "accept":
             return None
@@ -694,7 +676,13 @@ async def _require_approval(tool_name: str, arguments: dict[str, Any], cmd_previ
                 f"It was NOT executed.\n\nCommand: {cmd_preview}",
                 approval_denied=True, error="approval timed out",
             )
-        # any other outcome (client error) → fall back to the approval link
+        # The client can show a dialog, so no link: a failed dialog is simply "not executed".
+        return _not_executed(
+            tool_name,
+            f"\u26d4 The approval dialog could not be shown ({answer}). It was NOT executed.\n\n"
+            f"Command: {cmd_preview}\n\nAsk the user whether to try again.",
+            approval_denied=True, error="approval dialog failed",
+        )
     return await _link_approval(tool_name, arguments, cmd_preview, tool_mode, caller_ip, model, code)
 
 
@@ -836,13 +824,21 @@ async def execute_tool(tool_name: str, arguments: dict[str, Any],
         MAX_OUTPUT_BYTES,
     )
 
+    # ── Hard policy check for every pipeline stage — before approval, so a human is never
+    # asked to approve a command the policy would refuse anyway (the approval would be lost).
+    for stage_argv in stages:
+        try:
+            _policy_check_stage(stage_argv)
+        except ValueError as exc:
+            return {"ok": False, "tool": tool_name, "error": str(exc), "policy_blocked": True}
+
     # ── Human-in-the-Loop approval — decyzję podejmuje człowiek, nigdy model.
     if _needs_approval(tool) or _stages_need_approval(stages):
         # Podgląd dla człowieka i modelu — bez sekretów z ENV (tokeny, hasła).
         cmd_preview = " | ".join(
             shlex.join(_build_stage_argv(tmpl, arguments, mask_env=True)) for tmpl in pipeline_templates
         )
-        tool_mode = (tool.get("security") or {}).get("mode") or tool.get("mode", "read-only")
+        tool_mode = _tool_mode(tool)
         blocked = await _require_approval(tool_name, arguments, cmd_preview, tool_mode, caller_ip, model,
                                           elicit, approval_code)
         if blocked is not None:
@@ -851,16 +847,9 @@ async def execute_tool(tool_name: str, arguments: dict[str, Any],
                                 caller_ip=caller_ip, model=model)
             return blocked
 
-    # ── Hard policy check for every pipeline stage.
-    for stage_argv in stages:
-        try:
-            _policy_check_stage(stage_argv)
-        except ValueError as exc:
-            return {"ok": False, "tool": tool_name, "error": str(exc)}
-
     # ── Execute — always shell=False; pipelines via explicit Popen chain.
     try:
-        stdout, stderr, returncode = _run_pipeline(stages, timeout, max_response_bytes)
+        stdout, stderr, returncode = await asyncio.to_thread(_run_pipeline, stages, timeout, max_response_bytes)
     except subprocess.TimeoutExpired:
         result = {
             "ok": False, "tool": tool_name,
@@ -888,7 +877,7 @@ async def execute_tool(tool_name: str, arguments: dict[str, Any],
         "ok": returncode == 0,
         "status_code": returncode,
         "tool": tool_name,
-        "command": _redact(stages[0]),
+        "command": _redact(_build_stage_argv(pipeline_templates[0], arguments, mask_env=True)),
         "pipeline_stages": len(stages),
         "output": output,
         "stderr": stderr,
@@ -1006,7 +995,7 @@ async def _call_tool_with_dialog(message_id: Any, params: dict[str, Any], reques
         _pending_elicitations[request_id] = answer
         await outbox.put({
             "jsonrpc": "2.0", "id": request_id, "method": "elicitation/create",
-            "params": {"message": prompt, "requestedSchema": {"type": "object", "properties": {}}},
+            "params": {"message": prompt, "requestedSchema": _APPROVAL_FORM},
         })
         try:
             return await asyncio.wait_for(answer, timeout=_approval_timeout())
@@ -1056,7 +1045,12 @@ async def mcp(request: Request):
     except Exception:
         return JSONResponse(jsonrpc_error(None, -32700, "Parse error"), status_code=400)
     messages = payload if isinstance(payload, list) else [payload]
-    session = _sessions.get(request.headers.get("mcp-session-id", ""))
+    session_header = request.headers.get("mcp-session-id", "")
+    session = _sessions.get(session_header)
+    if session_header and session is None and not any(m.get("method") == "initialize" for m in messages):
+        # Sesja sprzed restartu/redeployu: 404 każe klientowi zrobić initialize od nowa (spec MCP),
+        # zamiast po cichu tracić okno zgody i przechodzić na link.
+        return JSONResponse(jsonrpc_error(None, -32001, "Session not found"), status_code=404)
     can_stream = "text/event-stream" in request.headers.get("accept", "") and not isinstance(payload, list)
     responses = []
     extra_headers: dict[str, str] = {}
@@ -1066,10 +1060,9 @@ async def mcp(request: Request):
         params = message.get("params") or {}
         if method is None and message_id in _pending_elicitations:
             # Odpowiedź klienta na elicitation/create — decyzja użytkownika z okna potwierdzenia.
-            action = str((message.get("result") or {}).get("action") or "cancel")
             answer = _pending_elicitations[message_id]
             if not answer.done():
-                answer.set_result(action if action in ("accept", "decline", "cancel") else "cancel")
+                answer.set_result(_elicitation_decision(message.get("result") or {}))
             continue
         if method is None:
             continue  # response to a request we no longer wait for

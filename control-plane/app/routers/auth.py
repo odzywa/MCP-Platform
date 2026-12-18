@@ -1,6 +1,7 @@
 """Login, logout, registration, user settings and user administration."""
 import os
 import re
+import secrets
 from typing import Any
 from urllib.parse import quote
 
@@ -9,7 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup
 
 from .. import queries as sql
-from .. import store, totp
+from .. import sso, store, totp
 from ..auth import create_session, current_user, delete_session, hash_password, verify_password
 from ..config import AUTH_COOKIE, SESSION_TTL_H
 from ..rendering import render
@@ -25,9 +26,30 @@ except ImportError:  # pragma: no cover
 router = APIRouter()
 
 
+_SECURE_COOKIES = os.getenv("MCP_HTTPS_ONLY", "").lower() in ("1", "true", "yes")
+# Binds an OIDC login to the browser that started it (login CSRF).
+_OIDC_STATE_COOKIE = "mcp_oidc_state"
+
+
+def _login_error(message: str, next_url: str) -> RedirectResponse:
+    return RedirectResponse(f"/login?error={quote(message)}&next={quote(next_url)}", status_code=303)
+
+
+def _logged_in(user: dict[str, Any], next_url: str, id_token: str = "") -> RedirectResponse:
+    token = create_session(user["id"], user["username"], user["role"], id_token)
+    store.audit(user["username"], "login", "user", user["username"], {"source": user.get("auth_source") or "local"})
+    resp = RedirectResponse(next_url, status_code=303)
+    resp.set_cookie(AUTH_COOKIE, token, httponly=True, samesite="lax",
+                    max_age=SESSION_TTL_H * 3600, secure=_SECURE_COOKIES)
+    return resp
+
+
 @router.get("/login", response_class=HTMLResponse)
 def login_page(error: str = "", next: str = "/") -> str:
-    return render("auth/login.html", title='Logowanie', error=error, next=next)
+    return render(
+        "auth/login.html", title='Logowanie', error=error, next=next,
+        oidc_label=sso.OIDC_LABEL if sso.oidc_enabled() else "", ldap_enabled=sso.ldap_enabled(),
+    )
 
 
 @router.post("/login")
@@ -36,23 +58,65 @@ async def login_post(request: Request) -> Any:
     username = str(form.get("username") or "").strip()
     password = str(form.get("password") or "")
     next_url = safe_return_to(str(form.get("next") or ""), "/")
-    user = store.one("SELECT * FROM users WHERE username=? AND active=1", (username,))
-    if not user or not verify_password(password, user["password_hash"]):
-        return RedirectResponse(f"/login?error={quote('Nieprawidłowy login lub hasło')}&next={quote(next_url)}", status_code=303)
-    token = create_session(user["id"], user["username"], user["role"])
-    resp = RedirectResponse(next_url, status_code=303)
-    _secure = os.getenv("MCP_HTTPS_ONLY", "").lower() in ("1", "true", "yes")
-    resp.set_cookie(AUTH_COOKIE, token, httponly=True, samesite="lax",
-                    max_age=SESSION_TTL_H * 3600, secure=_secure)
+    user = store.one("SELECT * FROM users WHERE username=?", (username,))
+    source = (user or {}).get("auth_source") or "local"
+    if user and source == "local":
+        if not user["active"] or not verify_password(password, user["password_hash"]):
+            user = None
+    elif sso.ldap_enabled() and source in ("local", "ldap"):
+        # Unknown login or an account that came from LDAP: the directory decides.
+        try:
+            user = sso.ldap_login(username, password)
+        except sso.SSOError as exc:
+            return _login_error(str(exc), next_url)
+    else:
+        user = None  # an OIDC account logs in through the provider only
+    if not user:
+        return _login_error("Nieprawidłowy login lub hasło", next_url)
+    return _logged_in(user, next_url)
+
+
+@router.get("/login/oidc")
+def login_oidc(next: str = "/") -> Any:
+    next_url = safe_return_to(next, "/")
+    if not sso.oidc_enabled():
+        return _login_error("Logowanie przez SSO nie jest skonfigurowane", next_url)
+    try:
+        url, state = sso.oidc_start(next_url)
+    except sso.SSOError as exc:
+        return _login_error(str(exc), next_url)
+    resp = RedirectResponse(url, status_code=303)
+    resp.set_cookie(_OIDC_STATE_COOKIE, state, httponly=True, samesite="lax", max_age=600,
+                    secure=_SECURE_COOKIES, path="/login/oidc")
+    return resp
+
+
+@router.get("/login/oidc/callback")
+def login_oidc_callback(request: Request, code: str = "", state: str = "", error: str = "",
+                        error_description: str = "") -> Any:
+    if error:
+        return _login_error(f"{sso.OIDC_LABEL}: {error_description or error}", "/")
+    if not state or not secrets.compare_digest(request.cookies.get(_OIDC_STATE_COOKIE, ""), state):
+        return _login_error("Sesja logowania wygasła — spróbuj ponownie", "/")
+    try:
+        user, id_token, next_url = sso.oidc_finish(code, state)
+    except sso.SSOError as exc:
+        return _login_error(str(exc), "/")
+    resp = _logged_in(user, safe_return_to(next_url, "/"), id_token)
+    resp.delete_cookie(_OIDC_STATE_COOKIE, path="/login/oidc")
     return resp
 
 
 @router.post("/logout")
 async def logout(request: Request) -> Any:
     token = request.cookies.get(AUTH_COOKIE, "")
+    session = store.one("SELECT id_token FROM sessions WHERE token=?", (token,)) if token else None
     if token:
         delete_session(token)
-    resp = RedirectResponse("/login", status_code=303)
+    target = "/login"
+    if session and session["id_token"] and sso.oidc_enabled():
+        target = sso.oidc_logout_url(session["id_token"]) or target
+    resp = RedirectResponse(target, status_code=303)
     resp.delete_cookie(AUTH_COOKIE)
     return resp
 
@@ -92,7 +156,7 @@ async def register_post(request: Request) -> Any:
 @router.get("/user/settings", response_class=HTMLResponse)
 def user_settings_page(error: str = "", ok: str = "") -> str:
     user = current_user.get() or {}
-    account = store.one("SELECT role, totp_secret, totp_enabled FROM users WHERE id=?", (user.get("user_id"),)) or {}
+    account = store.one("SELECT role, totp_secret, totp_enabled, auth_source FROM users WHERE id=?", (user.get("user_id"),)) or {}
     # A generated but not yet confirmed secret: show the QR code until the first valid code arrives.
     pending_secret = account.get("totp_secret") if account.get("totp_secret") and not account.get("totp_enabled") else ""
     totp_qr = ""
@@ -109,6 +173,8 @@ def user_settings_page(error: str = "", ok: str = "") -> str:
         totp_secret=pending_secret,
         totp_qr=totp_qr,
         can_approve=account.get("role") in ("admin", "read_write"),
+        # SSO accounts have no platform password: it is changed at the provider
+        local_account=(account.get("auth_source") or "local") == "local",
     )
 
 
@@ -166,8 +232,12 @@ async def totp_disable(request: Request) -> Any:
     if not account:
         raise HTTPException(status_code=403, detail="Wymagane zalogowanie na konto użytkownika")
     form = await request.form()
-    if not verify_password(str(form.get("current_password") or ""), account["password_hash"]):
-        return _settings_redirect(error="Nieprawidłowe hasło")
+    if (account["auth_source"] or "local") == "local":
+        if not verify_password(str(form.get("current_password") or ""), account["password_hash"]):
+            return _settings_redirect(error="Nieprawidłowe hasło")
+    elif totp.verify(account["totp_secret"], re.sub(r"\D", "", str(form.get("code") or ""))) is None:
+        # No platform password for an SSO account — a current code proves it is the owner.
+        return _settings_redirect(error="Nieprawidłowy kod z aplikacji")
     store.execute(
         "UPDATE users SET totp_secret='', totp_enabled=0, totp_last_step=0, updated_at=? WHERE id=?",
         (store.now_iso(), account["id"]),
@@ -186,6 +256,8 @@ async def change_password(request: Request) -> Any:
     new_pw = str(form.get("new_password") or "")
     new_pw2 = str(form.get("new_password2") or "")
     db_user = store.one("SELECT * FROM users WHERE id=?", (user["user_id"],))
+    if db_user and (db_user["auth_source"] or "local") != "local":
+        return RedirectResponse(f"/user/settings?error={quote('Hasło konta SSO zmienia się u dostawcy tożsamości')}", status_code=303)
     if not db_user or not verify_password(current_pw, db_user["password_hash"]):
         return RedirectResponse(f"/user/settings?error={quote('Nieprawidłowe aktualne hasło')}", status_code=303)
     if len(new_pw) < 6:
@@ -238,7 +310,9 @@ async def change_user_role(user_id: int, request: Request) -> Any:
     role = str(form.get("role") or "read_only")
     if role not in {"read_only", "read_write", "admin"}:
         raise HTTPException(400, "Invalid role")
-    u = store.one("SELECT username FROM users WHERE id=?", (user_id,))
+    u = store.one("SELECT username, auth_source FROM users WHERE id=?", (user_id,))
+    if u and (u["auth_source"] or "local") != "local":
+        raise HTTPException(400, "Rola konta SSO wynika z grup u dostawcy tożsamości")
     store.execute("UPDATE users SET role=?,updated_at=? WHERE id=?", (role, store.now_iso(), user_id))
     # Invalidate existing sessions for this user
     store.execute(sql.DELETE_SESSIONS_BY_USER, (user_id,))

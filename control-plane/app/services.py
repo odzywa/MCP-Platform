@@ -1,6 +1,7 @@
 """Domain logic shared by the routers: runtime artifacts, deployment queue, packages, validation."""
 import ipaddress
 import json
+import os
 import socket
 import uuid
 from pathlib import Path
@@ -11,6 +12,7 @@ from fastapi import HTTPException
 
 from . import queries as sql
 from . import store
+from .auth import current_user
 from .build_images import build_runtime_dockerfile
 from .catalog.seed import upsert_package_dependencies
 from .strings import slug
@@ -41,7 +43,8 @@ def enqueue_runtime_image_build(
         """,
         (build_id, image, base_image, runtime_class, str(context_dir), dockerfile, "pending", now, now),
     )
-    store.audit("admin", "runtime_image_build_requested", "runtime_image", build_id, {"image": image, "runtime_class": runtime_class})
+    actor = (current_user.get() or {}).get("username", "admin")
+    store.audit(actor, "runtime_image_build_requested", "runtime_image", build_id, {"image": image, "runtime_class": runtime_class})
     store.log(build_id, f"Runtime image build requested: {image}")
     return build_id
 
@@ -56,6 +59,107 @@ def runtime_payload(runtime_id: str) -> dict[str, Any]:
         **runtime,
         "tools": tools,
         "policy": json.loads(policy["policy_json"]) if policy else {},
+        "resources": json.loads(runtime["resources_json"] or "{}") if "resources_json" in runtime.keys() else {},
+    }
+
+
+# Bumped when the backup JSON shape changes in a way importers must notice.
+BACKUP_FORMAT_VERSION = 1
+SECRET_MASK = "********"
+
+
+def runtime_backup(runtime_id: str, include_secrets: bool = False) -> dict[str, Any]:
+    """Serialize a runtime to a complete, re-importable JSON object (IaC backup).
+
+    Unlike export-package (lossy Tool Package format), this captures everything
+    needed to recreate the server: runtime metadata, its runtime class, policy,
+    tools, bound execution adapters (with their config), targets and credentials.
+    Secret values (credential values) are masked unless include_secrets is True.
+    """
+    payload = runtime_payload(runtime_id)
+    rc_row = store.one(sql.SELECT_RUNTIME_CLASS_BY_NAME, (payload["runtime_class"],))
+    runtime_adapters = store.rows(
+        "SELECT * FROM runtime_adapters WHERE runtime_id = ? ORDER BY adapter_name", (runtime_id,)
+    )
+    targets = store.rows("SELECT * FROM targets WHERE runtime_id = ? ORDER BY adapter_name, name", (runtime_id,))
+    credentials = store.rows("SELECT * FROM runtime_credentials WHERE runtime_id = ? ORDER BY id", (runtime_id,))
+
+    def _j(raw: Any, fallback: Any) -> Any:
+        try:
+            return json.loads(raw) if raw else fallback
+        except (TypeError, ValueError):
+            return fallback
+
+    runtime_class = None
+    if rc_row:
+        runtime_class = {
+            "name": rc_row["name"],
+            "runtime_image": rc_row["runtime_image"],
+            "allowed_execution_types": _j(rc_row["allowed_execution_types_json"], []),
+            "risk_level": rc_row["risk_level"],
+            "security_profile": rc_row["security_profile"],
+        }
+
+    return {
+        "runtime": {
+            "id": payload["id"],
+            "name": payload["name"],
+            "description": payload["description"],
+            "runtime_class": payload["runtime_class"],
+            "template": payload["template"],
+            "risk_level": payload["risk_level"],
+            "image": payload["image"],
+            "resources": payload.get("resources") or {},
+        },
+        "runtime_class": runtime_class,
+        "policy": payload["policy"],
+        "tools": [
+            {
+                "name": t["name"],
+                "description": t["description"],
+                "execution_type": t["execution_type"],
+                "enabled": bool(t["enabled"]),
+                "risk_level": t["risk_level"],
+                "mode": t["mode"],
+                "category": t["category"],
+                "config": _j(t["config_json"], {}),
+                "input_schema": _j(t["input_schema_json"], {}),
+                "output_schema": _j(t["output_schema_json"], {}),
+            }
+            for t in payload["tools"]
+        ],
+        "adapters": [
+            {
+                "adapter_name": ra["adapter_name"],
+                "enabled": bool(ra["enabled"]),
+                "config": _j(ra["config_json"], {}),
+                "policy": _j(ra["policy_json"], {}),
+            }
+            for ra in runtime_adapters
+        ],
+        "targets": [
+            {
+                "adapter_name": tg["adapter_name"],
+                "name": tg["name"],
+                "target": _j(tg["target_json"], {}),
+                "secret_refs": _j(tg["secret_refs_json"], []),
+                "tags": _j(tg["tags_json"], []),
+                "enabled": bool(tg["enabled"]),
+            }
+            for tg in targets
+        ],
+        "credentials": [
+            {
+                "kind": c["kind"],
+                "name": c["name"],
+                "value": c["value"] if include_secrets else SECRET_MASK,
+                "env_name": c["env_name"],
+                "mount_path": c["mount_path"],
+                "enabled": bool(c["enabled"]),
+            }
+            for c in credentials
+        ],
+        "secrets_included": bool(include_secrets),
     }
 
 
@@ -186,6 +290,20 @@ def install_tool_package(package: dict[str, Any], source: str = "custom") -> str
     upsert_package_dependencies(package)
     store.audit("admin", "install_tool_package", "tool_package", package_id, {"source": source, "tools": len(package.get("tools") or [])})
     return package_id
+
+
+def save_env_credentials(runtime_id: str, env: dict[str, str]) -> None:
+    """Keep env vars in runtime_credentials — write_runtime_config rebuilds runtime-env.json from there."""
+    now = store.now_iso()
+    for key, value in env.items():
+        existing = store.one("SELECT id FROM runtime_credentials WHERE runtime_id = ? AND name = ? AND kind = 'env'", (runtime_id, key))
+        if existing:
+            store.execute("UPDATE runtime_credentials SET value = ?, updated_at = ? WHERE id = ?", (str(value), now, existing["id"]))
+        else:
+            store.execute(
+                "INSERT INTO runtime_credentials(runtime_id, kind, name, value, env_name, mount_path, enabled, created_at, updated_at) VALUES (?, 'env', ?, ?, '', '', 1, ?, ?)",
+                (runtime_id, str(key), str(value), now, now),
+            )
 
 
 def create_runtime_from_package(package_id: str, name: str, deploy: bool) -> str:
@@ -331,6 +449,8 @@ def write_runtime_config(runtime_id: str) -> str:
     (config_dir / "targets.json").write_text(json.dumps(target_config, indent=2), encoding="utf-8")
     (config_dir / "secrets.json").write_text(json.dumps({"secrets": secret_manifest}, indent=2), encoding="utf-8")
     (config_dir / "runtime-env.json").write_text(json.dumps({"env": runtime_env}, indent=2), encoding="utf-8")
+    # Per-runtime resource limits — read by the operator; empty {} keeps the hardened baseline.
+    (config_dir / "resources.json").write_text(json.dumps(payload.get("resources") or {}, indent=2), encoding="utf-8")
     store.execute("UPDATE runtimes SET config_path = ?, updated_at = ? WHERE id = ?", (str(config_dir), store.now_iso(), runtime_id))
     return str(config_dir)
 
@@ -368,6 +488,16 @@ def _is_safe_fetch_url(url: str) -> bool:
         hostname = parsed.hostname or ""
         if not hostname:
             return False
+        # Explicit operator allowlist: trusted internal MCP servers (e.g. the
+        # pentester runtime on the host network) may use private addresses.
+        # Set AGENTIS_FETCH_ALLOWLIST=host1,host2 to permit them.
+        allowlist = {
+            h.strip().lower()
+            for h in os.getenv("AGENTIS_FETCH_ALLOWLIST", "").split(",")
+            if h.strip()
+        }
+        if hostname.lower() in allowlist:
+            return True
         blocked_names = {"localhost", "metadata.google.internal", "169.254.169.254"}
         if hostname.lower() in blocked_names:
             return False

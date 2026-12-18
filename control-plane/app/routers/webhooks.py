@@ -1,5 +1,6 @@
 """Outgoing webhook configuration and incoming webhook events."""
 import json
+import secrets
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -49,6 +50,8 @@ async def delete_webhook(webhook_id: int):
 @router.post("/api/webhook-event")
 async def webhook_event(request: Request):
     """Internal endpoint — operator posts runtime lifecycle events here."""
+    if not secrets.compare_digest(request.headers.get("x-internal-token", ""), store.internal_token()):
+        return JSONResponse({"ok": False}, status_code=401)
     try:
         data = await request.json()
     except Exception:

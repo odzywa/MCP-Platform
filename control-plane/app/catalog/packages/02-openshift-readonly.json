@@ -6,7 +6,7 @@
   "risk_level": "medium",
   "runtime_class": {
     "name": "openshift-readonly",
-    "runtime_image": "mcp-runtime-shell:latest",
+    "runtime_image": "agentis-runtime-shell:latest",
     "allowed_execution_types": [
       "shell"
     ],
@@ -16,14 +16,14 @@
       "oc",
       "jq"
     ],
-    "binary_source_hint": "Use your own mcp-runtime-shell image with oc installed, or import a package that points to such image."
+    "binary_source_hint": "Use your own agentis-runtime-shell image with oc installed, or import a package that points to such image."
   },
   "adapters": [
     {
       "name": "shell",
       "description": "Adapter shell — wykonuje dozwolone komendy tylko do odczytu w izolowanym kontenerze.",
       "adapter_type": "shell",
-      "runtime_image": "mcp-runtime-shell:latest",
+      "runtime_image": "agentis-runtime-shell:latest",
       "implemented": true,
       "enabled": true,
       "risk_level": "high",
